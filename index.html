@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<title>Schatpad</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#c3dfe4">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='16' fill='%23d8371c'/%3E%3Cpath d='M16 7l9 9-9 9-9-9z' fill='%23fff'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="vendor/leaflet.css">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<div id="kaart" role="region" aria-label="Kaart met wandelknooppunten"></div>
+<main>
+  <header>
+    <h1>Schatpad</h1>
+    <p>Wandelingen met geocaches aan de Westkust</p>
+  </header>
+
+  <form id="keuze" aria-label="Wandeling kiezen">
+    <fieldset class="knoppen">
+      <legend class="weg">Soort wandeling</legend>
+      <label><input type="radio" name="soort" value="rondje" id="soort-rondje" checked><span>Rondje</span></label>
+      <label><input type="radio" name="soort" value="ab" id="soort-ab"><span>Van A naar B</span></label>
+    </fieldset>
+
+    <div class="punten">
+      <label for="van" id="van-label">Start bij</label>
+      <select id="van"></select>
+      <button type="button" id="hier" hidden>Start waar ik ben</button>
+      <div id="naar-rij" hidden>
+        <label for="naar">Aankomst bij</label>
+        <select id="naar"></select>
+      </div>
+    </div>
+    <p class="tip" id="tip"></p>
+
+    <fieldset class="knoppen">
+      <legend>Afstand</legend>
+      <label><input type="radio" name="km" value="1-3" id="km-1"><span>1 tot 3 km</span></label>
+      <label><input type="radio" name="km" value="3-5" id="km-3" checked><span>3 tot 5 km</span></label>
+      <label><input type="radio" name="km" value="5-8" id="km-5"><span>5 tot 8 km</span></label>
+    </fieldset>
+  </form>
+
+  <section id="cachevak" aria-labelledby="cachekop">
+    <h2 id="cachekop">Geocaches</h2>
+    <p id="cachestand" role="status"></p>
+    <div class="rij">
+      <label class="knop" for="bestand"><span id="bestandtekst">Cachebestand kiezen</span><input type="file" id="bestand"></label>
+      <button type="button" id="wis" hidden>Caches wissen</button>
+    </div>
+    <details id="uitlegexport">
+      <summary>Zo haal je je caches uit c:geo</summary>
+      <ol class="genummerd">
+        <li>Open je lijst in c:geo en tik rechtsboven op het menu met de drie puntjes.</li>
+        <li>Kies <b>Exporteren / Uploaden</b> en dan <b>Exporteer GPX</b>.</li>
+        <li>Zet <b>Logs toevoegen</b> en <b>Inclusief TravelBugs</b> uit. Schatpad gebruikt ze niet en je bestand wordt veel kleiner.</li>
+        <li id="laatstestap">Kom terug naar Schatpad, tik op <b>Cachebestand kiezen</b> en neem het nieuwste bestand bij Recent.</li>
+      </ol>
+    </details>
+    <details id="uitlegandere">
+      <summary>Je gebruikt een andere app?</summary>
+      <p>Exporteer je caches daar als <b>GPX</b> en kies dat bestand hier. Een zip met GPX-bestanden, zoals een pocket query, mag ook. Een LOC-bestand werkt niet, want daarin ontbreekt de soort cache.</p>
+    </details>
+    <label id="margevak" for="marge" hidden>Zo ver mag een cache van het pad liggen
+      <select id="marge"><option value="50">50 meter</option><option value="100" selected>100 meter</option><option value="200">200 meter</option></select>
+    </label>
+    <details id="logvak" hidden>
+      <summary id="logkop"></summary>
+      <ol class="schatten" id="log"></ol>
+      <p class="zacht">Je logboek staat alleen in deze browser, niet op Geocaching.com. Bewaar af en toe een kopie. Kies die kopie hierboven als bestand om ze terug te zetten.</p>
+      <div class="rij"><button type="button" id="logbewaar">Kopie bewaren</button><span id="logmelding" role="status"></span></div>
+    </details>
+  </section>
+
+  <section id="beleefvak" aria-labelledby="beleefkop" hidden>
+    <h2 id="beleefkop">Nu te beleven</h2>
+    <ol id="belevingen"></ol>
+  </section>
+
+  <section aria-labelledby="lijstkop">
+    <h2 id="lijstkop" aria-live="polite">Wandelingen</h2>
+    <ol id="lijst"></ol>
+    <button type="button" id="meer" hidden>Toon meer wandelingen</button>
+  </section>
+
+  <footer>
+    <p>Testversie. Volg onderweg altijd de bordjes. De tijd is berekend op 4 km per uur, zonder zoeken. Natuur en onverhard zijn schattingen.</p>
+    <p>Wandelnetwerk: Toerisme Vlaanderen en Westtoer, <span id="datum"></span>. Kaart: © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap-bijdragers</a>, <a href="https://overturemaps.org">Overture Maps Foundation</a>.</p>
+  </footer>
+</main>
+<div id="toost" role="status"></div>
+<dialog id="cachevenster" aria-labelledby="cachenaam">
+  <div class="venster">
+    <div class="vensterkop"><h2 id="cachenaam"></h2><button type="button" id="sluit">Sluiten</button></div>
+    <div id="cacheinhoud"></div>
+  </div>
+</dialog>
+<script src="vendor/leaflet.js"></script>
+<script type="module" src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,315 @@
+// Rekenwerk van Schatpad, zonder scherm: netwerk, wandelingen, geocaches en GPX.
+
+const RAD = Math.PI / 180;
+const MY = 110574;
+
+export function afstand([x1, y1], [x2, y2]) {
+  return Math.hypot((x1 - x2) * 111320 * Math.cos(y1 * RAD), (y1 - y2) * MY);
+}
+
+/** Zet [dx,dy,dx,dy,...] in eenheden van 1e-5 graad om naar [[lon,lat],...]. */
+export function decodeer(rij) {
+  const uit = [];
+  let x = 0, y = 0;
+  for (let i = 0; i < rij.length; i += 2) {
+    x += rij[i]; y += rij[i + 1];
+    uit.push([x / 1e5, y / 1e5]);
+  }
+  return uit;
+}
+
+export function maakNetwerk(data) {
+  const knopen = data.knopen.map(([lon, lat, nr]) => ({ punt: [lon, lat], nr, buren: [] }));
+  const trajecten = data.trajecten.map(([a, b, lengte, natuur, onverhard, lijn], i) => {
+    knopen[a].buren.push({ naar: b, traject: i });
+    knopen[b].buren.push({ naar: a, traject: i });
+    return { a, b, lengte, natuur, onverhard, lijn: decodeer(lijn) };
+  });
+  return { knopen, trajecten, datum: data.datum };
+}
+
+export function dichtsteKnoop(net, punt) {
+  let beste = -1, d = Infinity;
+  net.knopen.forEach((k, i) => {
+    if (!k.buren.length) return;
+    const e = afstand(k.punt, punt);
+    if (e < d) { d = e; beste = i; }
+  });
+  return { knoop: beste, meter: Math.round(d) };
+}
+
+/** Kortste afstand van elke knoop tot het doel (Dijkstra). */
+function afstandenTot(net, doel) {
+  const d = new Array(net.knopen.length).fill(Infinity), via = [], klaar = new Set();
+  d[doel] = 0;
+  for (;;) {
+    let u = -1;
+    for (let i = 0; i < d.length; i++) if (!klaar.has(i) && d[i] < Infinity && (u < 0 || d[i] < d[u])) u = i;
+    if (u < 0) return { d, via };
+    klaar.add(u);
+    for (const { naar, traject } of net.knopen[u].buren) {
+      const n = d[u] + net.trajecten[traject].lengte;
+      if (n < d[naar]) { d[naar] = n; via[naar] = { knoop: u, traject }; }
+    }
+  }
+}
+
+const STAPPEN = 400000; // rem op het zoeken, zodat een telefoon niet vastloopt
+
+function zoekPaden(net, van, naar, min, max) {
+  const rest = afstandenTot(net, naar).d, uit = [], bezocht = new Set([van]);
+  const knopen = [van], trajecten = [];
+  let stappen = 0;
+  const stap = (u, lengte) => {
+    for (const { naar: v, traject: t } of net.knopen[u].buren) {
+      if (++stappen > STAPPEN) return;
+      const l = lengte + net.trajecten[t].lengte;
+      if (l + rest[v] > max) continue;
+      if (v === naar) {
+        // Een rondje heeft minstens drie trajecten; heen en terug over hetzelfde pad telt niet.
+        if (l >= min && (van !== naar || trajecten.length >= 2)) {
+          uit.push({ knopen: [...knopen, v], trajecten: [...trajecten, t], lengte: l });
+        }
+        continue;
+      }
+      if (bezocht.has(v)) continue;
+      bezocht.add(v); knopen.push(v); trajecten.push(t);
+      stap(v, l);
+      bezocht.delete(v); knopen.pop(); trajecten.pop();
+    }
+  };
+  stap(van, 0);
+  return uit;
+}
+
+function verrijk(net, w) {
+  const som = (veld) => Math.round(w.trajecten.reduce((s, t) => s + net.trajecten[t][veld] * net.trajecten[t].lengte, 0) / w.lengte);
+  w.natuur = som('natuur');
+  w.onverhard = som('onverhard');
+  w.sleutel = [...w.trajecten].sort((a, b) => a - b).join('-');
+  return w;
+}
+
+/** Rondjes door de startknoop of door een knoop op wandelafstand daarvan. */
+export function rondjes(net, start, min, max, straal = 1000) {
+  const uit = new Map();
+  const dichtbij = net.knopen
+    .map((k, i) => ({ i, d: afstand(k.punt, net.knopen[start].punt) }))
+    .filter((k) => k.d <= straal)
+    .sort((a, b) => a.d - b.d);
+  for (const { i, d } of dichtbij) {
+    for (const w of zoekPaden(net, i, i, min, max)) {
+      verrijk(net, w);
+      if (!uit.has(w.sleutel)) uit.set(w.sleutel, { ...w, naarStart: Math.round(d) });
+    }
+  }
+  return [...uit.values()];
+}
+
+/** Wandelingen van de ene naar de andere knoop. Is alles te lang, dan alleen de kortste. */
+export function vanNaar(net, van, naar, min, max) {
+  if (van === naar) return { wandelingen: [], buitenBereik: null };
+  const { d, via } = afstandenTot(net, naar);
+  if (d[van] === Infinity) return { wandelingen: [], buitenBereik: 'geen' };
+  const wandelingen = zoekPaden(net, van, naar, min, max).map((w) => ({ ...verrijk(net, w), naarStart: 0 }));
+  if (wandelingen.length) return { wandelingen, buitenBereik: null };
+  const kort = { knopen: [van], trajecten: [], lengte: d[van], naarStart: 0 };
+  for (let u = van; u !== naar; u = via[u].knoop) { kort.trajecten.push(via[u].traject); kort.knopen.push(via[u].knoop); }
+  return { wandelingen: [verrijk(net, kort)], buitenBereik: d[van] > max ? 'langer' : 'korter' };
+}
+
+export function lijnVan(net, w) {
+  const uit = [];
+  w.trajecten.forEach((t, i) => {
+    const { a, lijn } = net.trajecten[t];
+    const deel = a === w.knopen[i] ? lijn : [...lijn].reverse();
+    uit.push(...(i ? deel.slice(1) : deel));
+  });
+  return uit;
+}
+
+/** Afstand van een punt tot een lijn, en hoe ver langs de lijn dat is. */
+export function totLijn(punt, lijn) {
+  const kx = 111320 * Math.cos(punt[1] * RAD);
+  let beste = { meter: Infinity, langs: 0 }, gelopen = 0;
+  for (let i = 1; i < lijn.length; i++) {
+    const ax = (lijn[i - 1][0] - punt[0]) * kx, ay = (lijn[i - 1][1] - punt[1]) * MY;
+    const dx = (lijn[i][0] - lijn[i - 1][0]) * kx, dy = (lijn[i][1] - lijn[i - 1][1]) * MY;
+    const l2 = dx * dx + dy * dy, l = Math.sqrt(l2);
+    const f = l2 ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / l2)) : 0;
+    const m = Math.hypot(ax + f * dx, ay + f * dy);
+    if (m < beste.meter) beste = { meter: m, langs: gelopen + f * l };
+    gelopen += l;
+  }
+  return beste;
+}
+
+/** Telt per wandeling de caches binnen `marge` meter; zet de beste en onderling verschillende vooraan. */
+export function rangschik(net, wandelingen, caches, marge, telt = isDoosje) {
+  const perTraject = net.trajecten.map(() => []);
+  caches.forEach((c, i) => net.trajecten.forEach((t, j) => {
+    if (totLijn(c.punt, t.lijn).meter <= marge) perTraject[j].push(i);
+  }));
+  const rij = wandelingen.map((w) => {
+    const langs = [...new Set(w.trajecten.flatMap((t) => perTraject[t]))];
+    return { ...w, caches: langs.filter((i) => telt(caches[i])), extra: langs.filter((i) => !telt(caches[i])) };
+  });
+  rij.sort((p, q) => q.caches.length - p.caches.length || q.extra.length - p.extra.length || (q.natuur + q.onverhard) - (p.natuur + p.onverhard) || p.lengte - q.lengte);
+  const gekozen = [], rest = [];
+  for (const w of rij) {
+    const eigen = new Set(w.trajecten);
+    const dubbel = gekozen.some((g) => {
+      const samen = g.trajecten.reduce((s, t) => s + (eigen.has(t) ? net.trajecten[t].lengte : 0), 0);
+      return samen > 0.75 * Math.min(g.lengte, w.lengte);
+    });
+    (dubbel ? rest : gekozen).push(w);
+  }
+  return [...gekozen, ...rest];
+}
+
+export function cachesLangs(lijn, caches, marge) {
+  return caches.map((c) => ({ ...c, ...totLijn(c.punt, lijn) }))
+    .filter((c) => c.meter <= marge)
+    .sort((a, b) => a.langs - b.langs);
+}
+
+/** Haalt tekens weg die niet in XML mogen, zoals stuurtekens in een logbericht; anders weigert de browser het hele bestand. */
+export const schoneXml = (tekst) => tekst.replace(/^\uFEFF/, '').replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/g, '')
+  .replace(/&#(x[0-9a-f]+|\d+);/gi, (heel, n) => {
+    const c = /^x/i.test(n) ? parseInt(n.slice(1), 16) : Number(n);
+    return c === 9 || c === 10 || c === 13 || (c >= 32 && c < 0xD800) || (c > 0xDFFF && c < 0xFFFE) || (c > 0xFFFF && c <= 0x10FFFF) ? heel : '';
+  });
+
+/** Tekst uit een bestand, in de codering die het zelf noemt (standaard UTF-8). */
+export function leesTekst(bytes) {
+  const kop = new TextDecoder('latin1').decode(bytes.subarray(0, 200));
+  const naam = bytes[0] === 0xFF && bytes[1] === 0xFE ? 'utf-16le' : bytes[0] === 0xFE && bytes[1] === 0xFF ? 'utf-16be'
+    : bytes[0] === 0xEF && bytes[1] === 0xBB ? 'utf-8' : kop.match(/<\?xml[^>]*encoding=["']([\w-]+)/i)?.[1] || 'utf-8';
+  try { return new TextDecoder(naam).decode(bytes); } catch { return new TextDecoder().decode(bytes); }
+}
+
+/** De GPX-bestanden uit een zip, zoals een pocket query met een apart bestand voor de tussenpunten. */
+export async function leesZip(bytes) {
+  const kijk = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  let eind = bytes.length - 22;
+  while (eind >= 0 && kijk.getUint32(eind, true) !== 0x06054b50) eind--;
+  if (eind < 0) throw new Error('geen-zip');
+  const uit = [];
+  for (let i = 0, p = kijk.getUint32(eind + 16, true); i < kijk.getUint16(eind + 10, true); i++) {
+    if (kijk.getUint32(p, true) !== 0x02014b50) throw new Error('geen-zip');
+    const wijze = kijk.getUint16(p + 10, true), grootte = kijk.getUint32(p + 20, true), begin = kijk.getUint32(p + 42, true);
+    const n = kijk.getUint16(p + 28, true), naam = new TextDecoder().decode(bytes.subarray(p + 46, p + 46 + n));
+    p += 46 + n + kijk.getUint16(p + 30, true) + kijk.getUint16(p + 32, true);
+    if (!/\.gpx$/i.test(naam) || /^__MACOSX/.test(naam)) continue;
+    const van = begin + 30 + kijk.getUint16(begin + 26, true) + kijk.getUint16(begin + 28, true);
+    const deel = bytes.subarray(van, van + grootte);
+    uit.push(wijze === 0 ? deel : new Uint8Array(await new Response(new Blob([deel]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer()));
+  }
+  return uit;
+}
+
+/** Een korte Multi: alle tussenstappen staan vast, liggen dicht bij elkaar en zijn niet moeilijk. */
+const isKort = (c, stappen) => {
+  const tussen = stappen.filter((s) => s.soort === 'stap');
+  return tussen.length > 0 && tussen.length <= 3 && tussen.every((s) => s.punt && afstand(s.punt, c.punt) <= 500)
+    && Number(c.moeilijkheid) <= 2.5 && Number(c.terrein) <= 3;
+};
+
+/** Een Mystery die gegevens uit andere caches of een Adventure Lab nodig heeft. */
+const isBonus = (naam, kenmerken, tekst) => kenmerken.includes('bonus cache') || /\bbonus\b|adventure lab|labcache/i.test(naam)
+  || /waarden? nodig uit|waarde[ns] .{0,20}uit de .{0,20}caches|for the final offensive|eindoffensief/i.test(tekst);
+
+/**
+ * Leest de caches uit een of meer GPX-documenten die bij elkaar horen, uit c:geo of een andere app. `soort` van elke cache is:
+ * doosje, challenge (ligt op het punt), multi, mystery (opdracht vooraf) of uitzicht (Virtual).
+ */
+export function leesCaches(docs) {
+  docs = [docs].flat();
+  for (const doc of docs) {
+    if (doc.getElementsByTagName('parsererror').length || !doc.getElementsByTagNameNS('*', 'gpx').length) throw new Error('geen-gpx');
+  }
+  const caches = [], weg = {}, stappen = new Map();
+  let totaal = 0;
+  const alle = (e, naam) => Array.from(e.getElementsByTagNameNS('*', naam));
+  const tekst = (e, naam) => (e && Array.from(e.childNodes).find((k) => k.localName === naam)?.textContent.trim()) || '';
+  const plek = (w) => {
+    const p = [Number(w.getAttribute('lon') || NaN), Number(w.getAttribute('lat') || NaN)];
+    return p.every(Number.isFinite) && (p[0] || p[1]) ? p : null;
+  };
+  const punten = docs.flatMap((doc) => alle(doc, 'wpt'));
+  // Geocaching.com noemt geen ouder: punt 0131J2H hoort bij cache GC31J2H.
+  const codes = new Map(punten.filter((w) => alle(w, 'cache').length).map((w) => tekst(w, 'name')).map((c) => [c.slice(2), c]));
+  for (const w of punten) {
+    const soort = tekst(w, 'type');
+    if (alle(w, 'cache').length) continue;
+    const ouder = alle(w, 'Parent')[0]?.textContent.trim() || (/^waypoint/i.test(soort) && codes.get(tekst(w, 'name').slice(2)));
+    if (!ouder) continue;
+    if (!stappen.has(ouder)) stappen.set(ouder, []);
+    stappen.get(ouder).push({ naam: tekst(w, 'desc'), punt: plek(w), uitleg: tekst(w, 'cmt'), soort: /parking/i.test(soort) ? 'parking' : /final/i.test(soort) ? 'einde' : 'stap' });
+  }
+  for (const w of punten) {
+    const detail = alle(w, 'cache')[0], type = `${tekst(w, 'type')} ${tekst(detail, 'type')}`;
+    if (!detail && !/^geocache/i.test(type)) continue; // parkeerplaats of ander hulppunt
+    totaal++;
+    const laatWeg = (reden) => { weg[reden] = (weg[reden] || 0) + 1; };
+    const punt = plek(w), code = tekst(w, 'name');
+    const uitleg = [tekst(detail, 'short_description'), tekst(detail, 'long_description')].filter(Boolean).join('<br>');
+    const kenmerken = detail ? alle(detail, 'attribute').filter((a) => a.getAttribute('inc') !== '0').map((a) => a.textContent.trim().toLowerCase()) : [];
+    const c = {
+      code, punt, soort: '',
+      naam: tekst(detail, 'name') || tekst(w, 'urlname') || tekst(w, 'desc') || code,
+      moeilijkheid: tekst(detail, 'difficulty'), terrein: tekst(detail, 'terrain'),
+      hint: tekst(detail, 'encoded_hints'),
+      gevonden: /^geocache found$/i.test(tekst(w, 'sym')) || !!alle(w, 'UserFound')[0]?.textContent.trim(),
+    };
+    const eigen = stappen.get(code) || [];
+    if (detail && (/^false$/i.test(detail.getAttribute('available') || '') || /^true$/i.test(detail.getAttribute('archived') || ''))) { laatWeg('niet actief'); continue; }
+    if (!punt) { laatWeg('zonder locatie'); continue; }
+    if (/traditional/i.test(type)) c.soort = 'doosje';
+    else if (/virtual cache/i.test(type)) c.soort = 'uitzicht';
+    else if (/multi/i.test(type)) {
+      if (!isKort(c, eigen)) { laatWeg('lange of moeilijke Multi'); continue; }
+      c.soort = 'multi';
+    } else if (/unknown|mystery/i.test(type)) {
+      if (kenmerken.includes('challenge cache') || /\bchallenge\b/i.test(c.naam)) c.soort = 'challenge';
+      else if (isBonus(c.naam, kenmerken, `${uitleg} ${eigen.map((s) => s.uitleg).join(' ')}`)) { laatWeg('bonus'); continue; }
+      else c.soort = 'mystery';
+    } else if (/^\s*geocache( found)?\s*$/i.test(type)) { laatWeg('zonder cachesoort in het bestand'); continue; } else { laatWeg(/earth/i.test(type) ? 'Earthcache' : /letterbox/i.test(type) ? 'Letterbox' : 'Event of andere soort'); continue; }
+    if (c.soort !== 'doosje') {
+      if (!uitleg && !eigen.some((s) => s.uitleg)) { laatWeg('zonder uitleg in het bestand'); continue; }
+      // Heb je de puzzel in c:geo opgelost, dan is dit punt al de echte plek.
+      if (/multi|mystery/.test(c.soort) && alle(w, 'LatBeforeCorrect').length) c.opgelost = true;
+      Object.assign(c, { uitleg, stappen: eigen });
+    }
+    caches.push(c);
+  }
+  return { caches, weg, totaal };
+}
+
+/** Ligt het doosje op dit punt? Bij een onopgeloste Multi of Mystery niet, bij een uitzicht is er geen. */
+export const isDoosje = (c) => !c.soort || c.soort === 'doosje' || c.soort === 'challenge' || !!c.opgelost;
+
+/** Leest coördinaten zoals "N 51° 06.123 E 002° 39.456" of "51.1021, 2.6576"; geeft [lon, lat] of null. */
+export function leesPlek(tekst) {
+  const delen = tekst.replace(/(\d),(?=\d)/g, '$1.').match(/\d+(?:\.\d+)?/g) || [], g = delen.map(Number);
+  const heel = delen.filter((_, i) => delen.length === 2 || i % 2).every((d) => d.includes('.')); // een afgebroken getal telt niet
+  const p = heel && g.length === 4 && g[1] < 60 && g[3] < 60 ? [g[2] + g[3] / 60, g[0] + g[1] / 60] : heel && g.length === 2 ? [g[1], g[0]] : null;
+  return p && p[1] > 49 && p[1] < 52 && p[0] > 2 && p[0] < 7 ? p : null;
+}
+
+/** Tijdelijke wandelingen die nog niet voorbij zijn; dag als jjjj-mm-dd. */
+export const nogTeDoen = (belevingen, dag) => belevingen.filter((b) => b.tot >= dag).sort((a, b) => a.van.localeCompare(b.van));
+
+const veilig = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+
+export function maakGpx(naam, lijn) {
+  const punten = lijn.map(([x, y]) => `<trkpt lat="${y.toFixed(5)}" lon="${x.toFixed(5)}"/>`).join('\n');
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<gpx version="1.1" creator="Schatpad" xmlns="http://www.topografix.com/GPX/1/1">
+<metadata><desc>Wandelnetwerk: Toerisme Vlaanderen</desc></metadata>
+<trk><name>${veilig(naam)}</name><trkseg>
+${punten}
+</trkseg></trk>
+</gpx>
+`;
+}

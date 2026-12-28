@@ -1,0 +1,161 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { deflateRawSync } from 'node:zlib';
+import { DOMParser } from '@xmldom/xmldom';
+import * as S from '../wandelingen.js';
+
+const net = S.maakNetwerk(JSON.parse(readFileSync(new URL('../data/netwerk.json', import.meta.url))));
+const lees = (x) => S.leesCaches(new DOMParser().parseFromString(x, 'text/xml'));
+const halte = (nr, lon, lat) => net.knopen.findIndex((k) => k.nr === nr && S.afstand(k.punt, [lon, lat]) < 1500);
+const start = halte(50, 2.6445, 51.1116);
+
+// Het netwerk is vierkant: 0-1-2-3-0, met een doorsteek 0-2.
+const klein = S.maakNetwerk({
+  knopen: [[2.6, 51.1, 1], [2.61, 51.1, 2], [2.61, 51.11, 3], [2.6, 51.11, 4]],
+  trajecten: [[0, 1], [1, 2], [2, 3], [3, 0], [0, 2]].map(([a, b]) => {
+    const p = [[2.6, 51.1], [2.61, 51.1], [2.61, 51.11], [2.6, 51.11]];
+    const [x, y] = p[a].map((v) => Math.round(v * 1e5)), [u, w] = p[b].map((v) => Math.round(v * 1e5));
+    return [a, b, 1000, a === 0 ? 100 : 0, 50, [x, y, u - x, w - y]];
+  }),
+});
+
+test('vindt elk rondje precies één keer', () => {
+  const r = S.rondjes(klein, 0, 1, 9999, 5000);
+  assert.deepEqual(r.map((w) => w.lengte).sort(), [3000, 3000, 4000]);
+});
+
+test('van A naar B: alle paden, en de kortste als de afstand niet past', () => {
+  assert.deepEqual(S.vanNaar(klein, 0, 2, 1, 9999).wandelingen.map((w) => w.lengte).sort(), [1000, 2000, 2000]);
+  const lang = S.vanNaar(klein, 0, 2, 1, 500);
+  assert.equal(lang.buitenBereik, 'langer');
+  assert.equal(lang.wandelingen[0].lengte, 1000);
+  assert.equal(S.vanNaar(klein, 0, 2, 8000, 9000).buitenBereik, 'korter');
+});
+
+test('de wandeling met de meeste caches staat vooraan', () => {
+  const cache = { punt: [2.6, 51.105] }; // op traject 3-0
+  const r = S.rangschik(klein, S.vanNaar(klein, 0, 2, 1, 9999).wandelingen, [cache], 50);
+  assert.equal(r[0].caches.length, 1);
+  assert.deepEqual(r[0].knopen, [0, 3, 2]);
+});
+
+test('echte rondjes rond Koksijde sluiten en blijven binnen de afstand', () => {
+  const r = S.rondjes(net, start, 3000, 5000);
+  assert.ok(r.length >= 5, `${r.length} rondjes`);
+  for (const w of r) {
+    const l = S.lijnVan(net, w);
+    assert.ok(w.lengte >= 3000 && w.lengte <= 5000);
+    assert.equal(w.knopen[0], w.knopen.at(-1));
+    assert.equal(new Set(w.trajecten).size, w.trajecten.length);
+    assert.ok(S.afstand(l[0], l.at(-1)) < 40);
+    const gemeten = l.slice(1).reduce((s, p, i) => s + S.afstand(l[i], p), 0);
+    assert.ok(Math.abs(gemeten - w.lengte) < 0.05 * w.lengte, `${gemeten} tegen ${w.lengte}`);
+  }
+});
+
+test('langere wandelingen zoeken blijft vlot', () => {
+  const t = performance.now();
+  const r = S.rondjes(net, start, 5000, 8000);
+  const ms = performance.now() - t;
+  assert.ok(r.length > 10);
+  assert.ok(ms < 3000, `${Math.round(ms)} ms`);
+});
+
+const wpt = (code, soort, extra = '', attr = 'available="True" archived="False"') => `<wpt lat="51.112" lon="2.645">
+  <name>${code}</name><sym>Geocache</sym><type>Geocache|${soort}</type>${extra}
+  <groundspeak:cache ${attr} xmlns:groundspeak="http://www.groundspeak.com/cache/1/0/1"><groundspeak:name>Duin &amp; zee</groundspeak:name>
+  <groundspeak:type>${soort}</groundspeak:type><groundspeak:difficulty>1.5</groundspeak:difficulty><groundspeak:terrain>2</groundspeak:terrain>
+  <groundspeak:encoded_hints>onder de bank</groundspeak:encoded_hints></groundspeak:cache></wpt>`;
+const gpx = (x) => `<?xml version="1.0"?><gpx xmlns="http://www.topografix.com/GPX/1/0">${x}</gpx>`;
+
+test('verboden tekens in een log breken het bestand niet', () => {
+  assert.equal(S.schoneXml('\uFEFF<a>x\u0002&#x1F;&#38;&#128512;</a>'), '<a>x&#38;&#128512;</a>');
+});
+
+test('c:geo-bestand: gewone caches, en andere soorten met hun uitleg', () => {
+  const cache = (code, type, { naam = 'Test', d = 2, t = 1.5, lang = 'Uitleg', extra = '', na = '' } = {}) => `<wpt lat="51.112" lon="2.645"><name>${code}</name><sym>Geocache</sym><type>Geocache|${type}</type>
+    <groundspeak:cache xmlns:groundspeak="g" available="True" archived="False"><groundspeak:name>${naam}</groundspeak:name><groundspeak:type>${type}</groundspeak:type><groundspeak:difficulty>${d}</groundspeak:difficulty><groundspeak:terrain>${t}</groundspeak:terrain>${extra}<groundspeak:long_description html="True">${lang}</groundspeak:long_description></groundspeak:cache>${na}</wpt>`;
+  const stap = (ouder, type, lat, lon) => `<wpt lat="${lat}" lon="${lon}"><name>S</name><cmt>Zoek het getal</cmt><desc>Stap</desc><type>Waypoint|${type}</type><gsak:wptExtension xmlns:gsak="s"><gsak:Parent>${ouder}</gsak:Parent></gsak:wptExtension></wpt>`;
+  const { caches, weg, totaal } = lees(gpx([
+    wpt('GC1', 'Traditional Cache'), wpt('GC4', 'Traditional Cache', '', 'available="False" archived="False"'),
+    cache('KORT', 'Multi-cache'), stap('KORT', 'Physical Stage', 51.1125, 2.6455), stap('KORT', 'Final Location', 0, 0),
+    cache('LANG', 'Multi-cache'), stap('LANG', 'Physical Stage', 51.1125, 2.6455), stap('LANG', 'Virtual Stage', 0, 0),
+    cache('LEEG', 'Unknown Cache', { lang: '' }), cache('PUZZEL', 'Unknown Cache'), cache('BONUS', 'Unknown Cache', { naam: 'Bonus Adventure Lab' }),
+    cache('OPGELOST', 'Unknown Cache', { na: '<gsak:wptExtension xmlns:gsak="s"><gsak:LatBeforeCorrect>51.1</gsak:LatBeforeCorrect></gsak:wptExtension>' }),
+    cache('EIS', 'Unknown Cache', { extra: '<groundspeak:attributes><groundspeak:attribute id="71" inc="1">Challenge cache</groundspeak:attribute></groundspeak:attributes>' }),
+    cache('ZICHT', 'Virtual Cache'), cache('AARDE', 'Earthcache'), cache('BRIEF', 'Letterbox hybrid'),
+    '<wpt lat="51.1" lon="2.6"><name>P1</name><type>Waypoint|Parking Area</type></wpt>',
+  ].join('')));
+  assert.equal(totaal, 12);
+  assert.deepEqual(Object.fromEntries(caches.map((c) => [c.code, c.soort])), { GC1: 'doosje', KORT: 'multi', PUZZEL: 'mystery', OPGELOST: 'mystery', EIS: 'challenge', ZICHT: 'uitzicht' });
+  assert.deepEqual(weg, { 'niet actief': 1, 'lange of moeilijke Multi': 1, 'zonder uitleg in het bestand': 1, bonus: 1, Earthcache: 1, Letterbox: 1 });
+  assert.deepEqual(caches.filter(S.isDoosje).map((c) => c.code), ['GC1', 'OPGELOST', 'EIS']);
+  assert.deepEqual(caches[1].stappen.map((x) => [x.soort, x.punt, x.uitleg]), [['stap', [2.6455, 51.1125], 'Zoek het getal'], ['einde', null, 'Zoek het getal']]);
+});
+
+test('coördinaten invullen', () => {
+  const p = S.leesPlek('N 51° 06.120 E 002° 39.600');
+  assert.ok(Math.abs(p[0] - 2.66) < 1e-9 && Math.abs(p[1] - 51.102) < 1e-9);
+  assert.deepEqual(S.leesPlek('51,102 2,66'), [2.66, 51.102]);
+  for (const fout of ['', 'N 51° 06.', 'N 51 0A.123 E 2 39.456', '2.66 51.102']) assert.equal(S.leesPlek(fout), null);
+});
+
+test('een ander bestand geeft een fout', () => {
+  assert.throws(() => lees('<html/>'), /geen-gpx/);
+});
+
+test('GPX van een wandeling is geldig en ontsnapt tekens', () => {
+  const w = S.rondjes(net, start, 3000, 5000)[0], lijn = S.lijnVan(net, w);
+  const doc = new DOMParser().parseFromString(S.maakGpx('A & <B>', lijn), 'text/xml');
+  assert.equal(doc.getElementsByTagName('trkpt').length, lijn.length);
+  assert.equal(doc.getElementsByTagName('name')[0].textContent, 'A & <B>');
+});
+
+test('belevingswandelingen: volledig, op de kaart en met haltes langs de route', () => {
+  const [w, z, o, n] = JSON.parse(readFileSync(new URL('../data/kaart.json', import.meta.url))).regio;
+  const alle = JSON.parse(readFileSync(new URL('../data/belevingen.json', import.meta.url)));
+  for (const b of alle) {
+    for (const veld of ['naam', 'kort', 'plaats', 'uren', 'duur', 'prijs', 'bron']) assert.ok(b[veld], `${b.naam}: ${veld}`);
+    for (const d of [b.van, b.tot, b.gecontroleerd, ...b.niet]) assert.match(d, /^\d{4}-\d{2}-\d{2}$/);
+    assert.match(b.url, /^https:\/\//);
+    assert.ok(b.van <= b.tot && b.lijn.length > 1 && b.haltes.length && b.km > 0);
+    for (const [x, y] of b.lijn) assert.ok(x >= w && x <= o && y >= z && y <= n, b.naam);
+    for (const [naam, x, y] of b.haltes) assert.ok(S.totLijn([x, y], b.lijn).meter < 60, `${b.naam}: ${naam}`);
+  }
+});
+
+test('een voorbije wandeling verdwijnt', () => {
+  const b = [{ van: '2026-12-19', tot: '2027-01-03' }];
+  assert.equal(S.nogTeDoen(b, '2027-01-03').length, 1);
+  assert.equal(S.nogTeDoen(b, '2027-01-04').length, 0);
+});
+
+test('pocket query: zip met aparte tussenpunten zonder ouder, en Windows-tekens', async () => {
+  const kop = (t) => `<?xml version="1.0" encoding="windows-1252"?><gpx xmlns="http://www.topografix.com/GPX/1/0" xmlns:g="http://www.groundspeak.com/cache/1/0/1">${t}</gpx>`;
+  const bestanden = {
+    '1.gpx': kop('<wpt lat="51.1" lon="2.6"><name>GCTEST1</name><type>Geocache|Multi-cache</type><g:cache available="True"><g:name>Café</g:name><g:difficulty>1.5</g:difficulty><g:terrain>1.5</g:terrain><g:long_description>Tel de ramen</g:long_description></g:cache></wpt>'),
+    '1-wpts.gpx': kop('<wpt lat="51.101" lon="2.601"><name>01TEST1</name><desc>Stap 1</desc><type>Waypoint|Physical Stage</type></wpt>'),
+  };
+  const lokaal = [], centraal = [];
+  let plaats = 0;
+  for (const [naam, inhoud] of Object.entries(bestanden)) {
+    const data = deflateRawSync(Buffer.from(inhoud, 'latin1')), n = Buffer.from(naam);
+    const l = Buffer.alloc(30), c = Buffer.alloc(46);
+    l.writeUInt32LE(0x04034b50, 0); l.writeUInt16LE(n.length, 26);
+    c.writeUInt32LE(0x02014b50, 0); c.writeUInt16LE(8, 10); c.writeUInt32LE(data.length, 20); c.writeUInt16LE(n.length, 28); c.writeUInt32LE(plaats, 42);
+    lokaal.push(l, n, data); centraal.push(c, n); plaats += 30 + n.length + data.length;
+  }
+  const eind = Buffer.alloc(22);
+  eind.writeUInt32LE(0x06054b50, 0); eind.writeUInt16LE(2, 10); eind.writeUInt32LE(plaats, 16);
+  const delen = await S.leesZip(new Uint8Array(Buffer.concat([...lokaal, ...centraal, eind])));
+  const r = S.leesCaches(delen.map((d) => new DOMParser().parseFromString(S.leesTekst(d), 'text/xml')));
+  assert.equal(r.caches[0].naam, 'Café');
+  assert.equal(r.caches[0].soort, 'multi');
+  assert.equal(r.caches[0].stappen[0].naam, 'Stap 1');
+});
+
+test('zonder cachesoort telt een cache niet mee, met een duidelijke reden', () => {
+  const r = lees('<gpx><wpt lat="51.1" lon="2.6"><name>X</name><type>Geocache</type></wpt></gpx>');
+  assert.deepEqual(r.weg, { 'zonder cachesoort in het bestand': 1 });
+});
