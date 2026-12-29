@@ -453,6 +453,46 @@ export function perStuk(net, caches, marge) {
   return uit;
 }
 
+/** Per traject de stukjes van 20 meter die vlak naast een ander traject liggen, met welke. Bij een gedeeld knooppunt telt dat niet: daar kom je sowieso samen. */
+function naast(net) {
+  if (net.naast) return net.naast;
+  const vak = new Map(), uit = [], kx = 111320 * Math.cos(net.knopen[0].punt[1] * RAD), naam = (x, y) => `${Math.floor(x / 40)} ${Math.floor(y / 40)}`;
+  net.trajecten.forEach((t, i) => {
+    const n = Math.max(1, Math.round(t.lengte / 20));
+    uit.push(Array.from({ length: n }, (_, k) => {
+      const [x, y] = puntOp(t.lijn, t.lengte * (k + 0.5) / n), p = { i, x: x * kx, y: y * MY, bij: null }, v = naam(p.x, p.y);
+      vak.has(v) ? vak.get(v).push(p) : vak.set(v, [p]);
+      return p;
+    }));
+  });
+  const plek = (k) => { const [x, y] = net.knopen[k].punt; return [x * kx, y * MY]; };
+  for (const p of uit.flat()) {
+    const t = net.trajecten[p.i], bij = new Set();
+    for (const a of [-40, 0, 40]) for (const b of [-40, 0, 40]) for (const q of vak.get(naam(p.x + a, p.y + b)) || []) {
+      if (q.i === p.i || bij.has(q.i) || Math.hypot(p.x - q.x, p.y - q.y) >= 40) continue;
+      const u = net.trajecten[q.i];
+      const samen = [t.a, t.b].filter((k) => k === u.a || k === u.b).some((k) => { const [x, y] = plek(k); return Math.hypot(p.x - x, p.y - y) + Math.hypot(q.x - x, q.y - y) < 150; });
+      if (!samen) bij.add(q.i);
+    }
+    if (bij.size) p.bij = [...bij];
+  }
+  return (net.naast = uit);
+}
+
+/** Hoeveel procent van een wandeling vlak naast een ander stuk van zichzelf ligt, of twee keer gelopen wordt. */
+export function heenWeer(net, w) {
+  const rij = naast(net), eigen = new Set(w.trajecten);
+  let dubbel = 0, totaal = 0;
+  w.trajecten.forEach((t, i) => {
+    const l = net.trajecten[t].lengte;
+    totaal += l;
+    if (w.trajecten.indexOf(t) !== i || w.trajecten.lastIndexOf(t) !== i) dubbel += l;
+    else if (rij[t]) dubbel += l * rij[t].filter((p) => p.bij?.some((u) => eigen.has(u))).length / rij[t].length;
+  });
+  return Math.round(100 * dubbel / totaal);
+}
+export const vooralHeenWeer = (net, w) => (w.heenWeer ??= heenWeer(net, w)) >= 50;
+
 /** Telt per wandeling de caches binnen `marge` meter; zet de beste en onderling verschillende vooraan. Met een aanloop gaat wat dichtbij is voor. */
 export function rangschik(net, wandelingen, caches, marge, telt = isDoosje, volgorde = 'caches') {
   const perTraject = perStuk(net, caches, marge);
@@ -462,7 +502,8 @@ export function rangschik(net, wandelingen, caches, marge, telt = isDoosje, volg
   });
   const kortst = Math.min(...rij.map((w) => w.aanloop ?? 0)), ver = (w) => Math.floor(((w.aanloop ?? 0) - kortst) / 250);
   const mooi = (w) => Math.round((w.natuur + w.onverhard) / 20); // kleine verschillen tellen niet, dan gaan caches voor
-  rij.sort((p, q) => ver(p) - ver(q) || (volgorde === 'natuur' && mooi(q) - mooi(p)) || q.caches.length - p.caches.length || q.extra.length - p.extra.length || (q.natuur + q.onverhard) - (p.natuur + p.onverhard) || p.lengte - q.lengte);
+  const saai = (p, q) => vooralHeenWeer(net, p) - vooralHeenWeer(net, q);
+  rij.sort((p, q) => ver(p) - ver(q) || (volgorde === 'natuur' && (saai(p, q) || mooi(q) - mooi(p))) || q.caches.length - p.caches.length || saai(p, q) || q.extra.length - p.extra.length || (q.natuur + q.onverhard) - (p.natuur + p.onverhard) || p.lengte - q.lengte);
   const gekozen = [], rest = [];
   for (const w of rij) {
     if (gekozen.length >= 60) { rest.push(w); continue; } // genoeg verschillende vooraan
@@ -487,7 +528,7 @@ export async function besteStarts(net, starts, caches, { min, max, marge, telt, 
     if (!al || w.naarStart < al.w.naarStart) per.set(zelfde, { start, w });
   }
   const mooi = ({ w }) => w.natuur + w.onverhard;
-  return [...per.values()].sort((p, q) => q.w.caches.length - p.w.caches.length || mooi(q) - mooi(p)).slice(0, hoeveel);
+  return [...per.values()].sort((p, q) => q.w.caches.length - p.w.caches.length || vooralHeenWeer(net, p.w) - vooralHeenWeer(net, q.w) || mooi(q) - mooi(p)).slice(0, hoeveel);
 }
 
 // ---------- Plekken langs de weg ----------

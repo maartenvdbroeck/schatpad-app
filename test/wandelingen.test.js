@@ -351,3 +351,13 @@ test('de beste startplaatsen hebben de meeste caches, elk rondje één keer', as
   assert.deepEqual(await S.besteStarts(net, haltes, [], keuze), []);
   assert.equal(await S.besteStarts(net, haltes, caches, { ...keuze, verder: () => false }), null);
 });
+
+test('herkent rondjes die vooral heen en weer lopen, en zet ze bij evenveel caches achteraan', () => {
+  const plek = S.dichtsteKnoop(net, [2.7278, 51.1536]).knoop, rij = S.rondjes(net, plek, 3000, 5000), saai = rij.filter((w) => S.vooralHeenWeer(net, w));
+  assert.ok(saai.length > 0 && saai.length < rij.length, `${saai.length} van ${rij.length}`);
+  const zonder = S.rangschik(net, rij, [], 100).map((w) => S.vooralHeenWeer(net, w));
+  assert.ok(!zonder[0]);
+  assert.ok(S.rondjes(net, start, 3000, 5000).every((w) => S.heenWeer(net, w) < 30));
+  const [w] = rij;
+  assert.equal(S.heenWeer(net, { trajecten: [w.trajecten[0], w.trajecten[0]] }), 100);
+});

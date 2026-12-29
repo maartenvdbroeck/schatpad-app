@@ -92,7 +92,7 @@ ol { list-style: none; margin: 0; padding: 0; }
 .plekkeuze input { width: 22px; height: 22px; margin: 0; accent-color: var(--inkt); flex: none; }
 .plekkeuze small { display: block; font-size: 14px; font-weight: 400; color: var(--zacht); }
 /* Het verloop van de wandeling */
-.verloop { margin: 14px 0 12px; }
+.verloop { margin: 8px 0 0; }
 .baan { position: relative; height: 44px; }
 .strook { position: absolute; inset: 15px 0; display: flex; gap: 2px; }
 .strook i { min-width: 2px; border-radius: 3px; }
@@ -104,8 +104,8 @@ ol { list-style: none; margin: 0; padding: 0; }
 #schuif { position: absolute; inset: 0 -11px; width: calc(100% + 22px); height: 44px; margin: 0; appearance: none; background: none; cursor: pointer; touch-action: pan-y; }
 #schuif::-webkit-slider-thumb { appearance: none; width: 22px; height: 22px; border-radius: 50%; border: 3px solid var(--papier); background: var(--inkt); box-shadow: 0 0 0 1px var(--inkt); }
 #schuif::-moz-range-thumb { width: 16px; height: 16px; border-radius: 50%; border: 3px solid var(--papier); background: var(--inkt); box-shadow: 0 0 0 1px var(--inkt); }
-#schuiftekst { display: block; font-variant-numeric: tabular-nums; min-height: 1.5em; }
-.detail .uitleg { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 4px 0 0; font-size: 14px; color: var(--zacht); }
+#schuiftekst { display: block; font-size: 15px; color: var(--zacht); font-variant-numeric: tabular-nums; min-height: 1.5em; }
+.detail .uitleg { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 0 0 10px; font-size: 14px; color: var(--zacht); }
 .uitleg i { display: inline-block; width: 18px; height: 8px; border-radius: 3px; margin-right: 6px; }
 .wolk span { display: block; }
 .wolk .leaflet-popup-content { margin: 10px 14px; font: 15px/1.4 inherit; }
@@ -211,7 +211,9 @@ summary:focus-visible { outline: 3px solid var(--route); outline-offset: 2px; }
 .menu small { font-weight: 400; font-size: 14px; color: var(--zacht); }
 
 /* Onderweg: de kaart vult het scherm, met onderaan wat er nu komt */
-.startknop { width: 100%; justify-content: center; min-height: 52px; margin-bottom: 12px; background: var(--route); border-color: var(--route); color: var(--op-route); font-size: 18px; }
+.startrij { display: flex; gap: 8px; }
+.startrij button { min-height: 52px; }
+.startknop { flex: 1; justify-content: center; background: var(--route); border-color: var(--route); color: var(--op-route); font-size: 18px; }
 body.onderweg { display: flex; flex-direction: column; height: 100vh; height: 100dvh; overflow: hidden; }
 body.onderweg main, body.onderweg #kaartbestand { display: none; }
 body.onderweg #kaart { position: relative; flex: 1; height: auto; min-height: 0; border-left: 0; border-bottom: 3px solid var(--inkt); }
@@ -246,3 +248,9 @@ body.onderweg #toost { bottom: auto; top: max(12px, env(safe-area-inset-top, 0px
 #besten:not(:empty) { margin-top: 8px; }
 #besten button { display: grid; gap: 2px; text-align: left; }
 #besten small { font-weight: 400; }
+.overroute summary { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 0; font-size: 16px; font-weight: 700; list-style: none; }
+.overroute summary::-webkit-details-marker { display: none; }
+.overroute summary span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.overroute summary b::after { content: "Meer"; text-decoration: underline; text-underline-offset: 3px; }
+.overroute[open] summary b::after { content: "Minder"; }
+.overroute .knooprij { margin-top: 4px; }
