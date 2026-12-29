@@ -254,3 +254,6 @@ body.onderweg #toost { bottom: auto; top: max(12px, env(safe-area-inset-top, 0px
 .overroute summary b::after { content: "Meer"; text-decoration: underline; text-underline-offset: 3px; }
 .overroute[open] summary b::after { content: "Minder"; }
 .overroute .knooprij { margin-top: 4px; }
+.detail .tram { margin: 8px 0 4px; }
+.overroute summary small { display: block; overflow: hidden; text-overflow: ellipsis; font-size: 14px; font-weight: 400; color: var(--zacht); }
+.allecaches { min-height: 44px; }

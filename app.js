@@ -341,7 +341,7 @@ function tramTerug(w) {
   const zet = () => {
     const h = halteBij(eind);
     if (!h || !(h.meter < 3000)) return false;
-    regel.replaceChildren('Dichtste tramhalte bij de aankomst: ', el('b', { textContent: h.naam }), h.vlucht ? `, ${ver(h.meter)} in vogelvlucht` : `, ${ver(h.meter)}, ${minuten(h.meter)} te voet`);
+    regel.replaceChildren('Tram terug: ', el('b', { textContent: h.naam }), `, ${ver(h.meter)}${h.vlucht ? ' in vogelvlucht' : ''}`);
     return true;
   };
   if (!zet()) return null;
@@ -389,8 +389,11 @@ function tekenPlekken() {
   }
   if ($('plekrest') && weg) $('plekrest').textContent = '. Zoom in voor alles';
 }
-function plekKnop(w) {
-  const rij = langsWandeling(w), wat = samen(Object.entries(PLEK).map(([soort, [, een, meer]]) => tel(rij.filter((p) => p.soort === soort).length, een, meer)));
+function telPlekken(w) {
+  const rij = langsWandeling(w);
+  return samen(Object.entries(PLEK).map(([soort, [, een, meer]]) => tel(rij.filter((p) => p.soort === soort).length, een, meer)));
+}
+function plekKnop(wat) {
   if (!wat) return null;
   const vink = el('input', { type: 'checkbox', checked: !!staat.plekken });
   vink.addEventListener('change', () => { staat.plekken = vink.checked; bewaar(); tekenPlekken(); });
@@ -430,7 +433,7 @@ function zetPunt(welk, i, open = null) {
   staat[welk] = i;
   if (open) delete staat.terugNaar;
   zoek({ vorige: open });
-  if (oud.w) toost(`${haltes.find((h) => h.knoop === i)?.naam || hoofd(knoopNaam(i))} gekozen.`, 8000, () => {
+  toost(`${haltes.find((h) => h.knoop === i)?.naam || hoofd(knoopNaam(i))} gekozen.`, 8000, () => {
     staat.van = oud.van; staat.naar = oud.naar; zetPlek(oud.aanloop);
     zoek({ vorige: oud.w });
   });
@@ -636,6 +639,7 @@ function toonLijst() {
   $('meer').hidden = lijst.length <= getoond;
 }
 
+let alleCaches = null; // de wandeling waarvan je de hele cachelijst opende
 let meerOpen = false; // of je de rest van de wandeling openklapte
 function detail(w) {
   const punten = w.knopen.map((i) => net.knopen[i]), nummers = punten.map((k) => k.nr).filter(Boolean);
@@ -647,23 +651,35 @@ function detail(w) {
     d.append(el('div', { className: 'startrij' }, begin, ...(alsApp && staat.horloge ? [horlogeKnop(w)] : [])));
   }
   d.append(verloop(w), meerKnop(w));
+  if (w.knopen[0] !== w.knopen.at(-1)) d.append(...[tramTerug(w)].filter(Boolean));
+  const plekken = net.plekken ? telPlekken(w) : '';
 
   const rest = el('details', { className: 'overroute', open: meerOpen });
   rest.addEventListener('toggle', () => { meerOpen = rest.open; });
   const soorten = ['onverhard', 'half verhard', 'verhard', 'onbekend'].filter((s) => w.trajecten.some((t) => (bodem(net.trajecten[t]) || 'onbekend') === s));
   rest.append(...[
-    el('summary', {}, el('span', {}, `Knooppunten ${korteNaam(w.knopen)}`), el('b', { ariaHidden: 'true' })),
+    el('summary', {}, el('span', {}, `Knooppunten ${korteNaam(w.knopen)}`, ...(plekken ? [el('small', { textContent: plekken })] : [])), el('b', { ariaHidden: 'true' })),
     el('ol', { className: 'knooprij', ariaLabel: 'Volg deze knooppunten' }, ...punten.map(({ nr: n, eigen }) => (n ? el('li', { className: 'bord', textContent: n }) : eigen !== undefined ? el('li', { className: 'bord eigen', textContent: '◆', title: 'Cache die je toevoegde', ariaLabel: 'toegevoegde cache' }) : el('li', { className: 'bord leeg', title: 'Splitsing zonder nummer', ariaLabel: 'splitsing zonder nummer' })))),
     punten.some((k) => k.eigen !== undefined) && zacht('Een ruit is een cache die je toevoegde. Daar staan geen bordjes: volg de rode lijn over straten en paden.'),
     punten.some((k) => !k.nr && k.eigen === undefined) && zacht('Een stip is een splitsing zonder nummer. Volg daar de rode lijn op de kaart.'),
     el('p', { className: 'uitleg' }, 'Kleuren in de balk:', ...soorten.map((s) => el('span', {}, el('i', { className: s.replace(' ', '-') }), s))),
-    w.knopen[0] !== w.knopen.at(-1) && tramTerug(w),
-    net.plekken && plekKnop(w),
+    plekKnop(plekken),
   ].filter(Boolean));
   d.append(rest);
 
   const rij = S.cachesLangs(S.lijnVan(net, w), [...w.caches, ...w.extra].map((i) => staat.caches[i]), Infinity);
-  if (rij.length) d.append(cacheRij(rij));
+  const kort = rij.length > 6 && alleCaches !== w.sleutel;
+  if (rij.length) d.append(cacheRij(kort ? rij.slice(0, 5) : rij));
+  if (kort) {
+    const alle = el('button', { type: 'button', className: 'tekstknop allecaches', textContent: `Toon alle ${rij.length} caches` });
+    alle.addEventListener('click', () => {
+      alleCaches = w.sleutel;
+      const lang = cacheRij(rij);
+      d.querySelector('.schatten').replaceWith(lang); alle.remove();
+      lang.children[5].querySelector('button').focus({ preventScroll: true });
+    });
+    d.append(alle);
+  }
 
   const knoppen = el('div', { className: 'rij' }, ...(alsApp ? [deelKnop(w)] : []), bewaarKnop(w));
   if (opslaan) {
