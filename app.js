@@ -1246,7 +1246,11 @@ function meting({ coords: c, timestamp }) {
 let rustKlok;
 function rust(ms = 120000) {
   clearTimeout(rustKlok);
-  rustKlok = setTimeout(() => { if (onderweg || volgt === undefined) return; navigator.geolocation.clearWatch(volgt); volgt = undefined; }, ms);
+  rustKlok = setTimeout(() => { if (!onderweg) stopVolgen(); }, ms);
+}
+function stopVolgen() {
+  if (volgt !== undefined) navigator.geolocation.clearWatch(volgt);
+  volgt = undefined;
 }
 
 /** Volgt je nauwkeurig met gps, tot `rust` het stopt. */
@@ -1257,11 +1261,10 @@ function volgNauw() {
     if (onderweg) toonOnderweg(fout.code === 1 ? 'Schatpad mag je locatie niet gebruiken. Zet dat aan in je browser.' : 'Nog geen gps-signaal.');
     const rij = wachtend;
     wachtend = [];
-    if (laatste && Date.now() - laatste.op < 600000) { rij.forEach((w) => w.klaar(laatste.punt)); return; } // even geen signaal: de laatste plaats blijft staan
-    rij.forEach((w) => w.mislukt(new Error(['', 'geweigerd', 'geen signaal', 'duurde te lang'][fout.code] || 'onbekend')));
-    if (onderweg && fout.code !== 1) return;
-    navigator.geolocation.clearWatch(volgt);
-    volgt = undefined;
+    const leeftijd = laatste ? Date.now() - laatste.op : Infinity;
+    // Even geen signaal? Dan volstaat een plaats van hoogstens 2 minuten geleden.
+    rij.forEach((w) => (leeftijd < Math.max(w.oud, 120000) ? w.klaar(laatste.punt) : w.mislukt(new Error(['', 'geweigerd', 'geen signaal', 'duurde te lang'][fout.code] || 'onbekend'))));
+    if (fout.code === 1 || (!onderweg && leeftijd > 120000)) stopVolgen();
   }, { enableHighAccuracy: true, timeout: 20000 });
 }
 
@@ -1272,8 +1275,9 @@ function volgNauw() {
 function vraagLocatie(oud = 60000) {
   rust();
   return new Promise((klaar, mislukt) => {
-    if (laatste && (volgt !== undefined || Date.now() - laatste.op < oud)) { klaar(laatste.punt); volgNauw(); return; }
-    wachtend.push({ klaar, mislukt });
+    if (laatste && Date.now() - laatste.op < oud) { klaar(laatste.punt); volgNauw(); return; }
+    wachtend.push({ klaar, mislukt, oud });
+    if (laatste) stopVolgen(); // gps liep, maar gaf al een tijd niets: opnieuw beginnen
     if (volgt !== undefined) return;
     navigator.geolocation.getCurrentPosition((m) => { meting(m); volgNauw(); }, volgNauw, { enableHighAccuracy: false, maximumAge: 60000, timeout: 4000 });
   });
@@ -1373,9 +1377,17 @@ async function naarMij([x, y]) {
   const los = () => { zelf = true; };
   kaart.setView([y, x], Math.max(kaart.getZoom(), 16));
   kaart.once('dragstart', los);
-  const { punt, op, vaag } = await wachtOp((l) => l.op > begin && l.vaag <= 40, 15000);
+  const schuif = ({ punt, op, vaag }) => {
+    const ver = S.afstand(punt, [x, y]);
+    if (zelf || onderweg || op <= begin || ver <= 25 || ver <= vaag) return;
+    [x, y] = punt;
+    kaart.panTo([y, x]);
+  };
+  // Ben je intussen verder, dan telt ook een ruwe meting meteen; daarna nog één keer als ze nauwkeurig is.
+  schuif(await wachtOp((l) => l.op > begin && (l.vaag <= 40 || S.afstand(l.punt, [x, y]) > l.vaag), 15000));
+  const { op, vaag } = await wachtOp((l) => l.op > begin && l.vaag <= 40, begin + 15000 - Date.now());
+  schuif(laatste);
   kaart.off('dragstart', los);
-  if (!zelf && !onderweg && op > begin && S.afstand(punt, [x, y]) > 25) kaart.panTo([punt[1], punt[0]]);
   if (op > begin) noteer(`Locatie verfijnd tot ${Math.round(vaag)} m`);
 }
 
@@ -1679,7 +1691,7 @@ async function start() {
 
   tekenKaart(data);
   cacheKnop();
-  if (magLocatie) { locatieKnoppen(); knoppenOnderweg(); warmLocatieOp(); document.addEventListener('visibilitychange', warmLocatieOp); }
+  if (magLocatie) { locatieKnoppen(); knoppenOnderweg(); warmLocatieOp(); document.addEventListener('visibilitychange', () => { if (document.hidden && !onderweg) stopVolgen(); else warmLocatieOp(); }); }
   const opnieuw = () => kleurKaart();
   matchMedia('(prefers-color-scheme: dark)').addEventListener('change', opnieuw);
   new MutationObserver(opnieuw).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
