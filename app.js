@@ -1255,7 +1255,7 @@ function stopVolgen() {
 
 /** Volgt je nauwkeurig met gps, tot `rust` het stopt. */
 function volgNauw() {
-  if (volgt !== undefined) return;
+  if (volgt !== undefined || (document.hidden && !onderweg)) return; // is de app verborgen, dan zoekt ze verder als je terugkomt
   rust();
   volgt = navigator.geolocation.watchPosition(meting, (fout) => {
     if (onderweg) toonOnderweg(fout.code === 1 ? 'Schatpad mag je locatie niet gebruiken. Zet dat aan in je browser.' : 'Nog geen gps-signaal.');
@@ -1268,6 +1268,10 @@ function volgNauw() {
   }, { enableHighAccuracy: true, timeout: 20000 });
 }
 
+function zoekLocatie() {
+  navigator.geolocation.getCurrentPosition((m) => { meting(m); volgNauw(); }, volgNauw, { enableHighAccuracy: false, maximumAge: 60000, timeout: 4000 });
+}
+
 /**
  * Geeft je plaats als [lon, lat]: eerst snel en ruw, daarna loopt de stip op de kaart nauwkeurig mee. Een plaats van hoogstens `oud` ms geleden volstaat.
  * De twee na elkaar, want Chrome laat een ruwe vraag mee op gps wachten zodra er ook een nauwkeurige loopt.
@@ -1276,10 +1280,13 @@ function vraagLocatie(oud = 60000) {
   rust();
   return new Promise((klaar, mislukt) => {
     if (laatste && Date.now() - laatste.op < oud) { klaar(laatste.punt); volgNauw(); return; }
-    wachtend.push({ klaar, mislukt, oud });
+    const vraag = { klaar, mislukt, oud };
+    wachtend.push(vraag);
+    // Vangnet: wat er ook misloopt, de knop komt weer vrij.
+    setTimeout(() => { if (wachtend.includes(vraag)) { wachtend = wachtend.filter((w) => w !== vraag); mislukt(new Error('duurde te lang')); } }, 25000);
     if (laatste) stopVolgen(); // gps liep, maar gaf al een tijd niets: opnieuw beginnen
     if (volgt !== undefined) return;
-    navigator.geolocation.getCurrentPosition((m) => { meting(m); volgNauw(); }, volgNauw, { enableHighAccuracy: false, maximumAge: 60000, timeout: 4000 });
+    zoekLocatie();
   });
 }
 
@@ -1691,7 +1698,7 @@ async function start() {
 
   tekenKaart(data);
   cacheKnop();
-  if (magLocatie) { locatieKnoppen(); knoppenOnderweg(); warmLocatieOp(); document.addEventListener('visibilitychange', () => { if (document.hidden && !onderweg) stopVolgen(); else warmLocatieOp(); }); }
+  if (magLocatie) { locatieKnoppen(); knoppenOnderweg(); warmLocatieOp(); document.addEventListener('visibilitychange', () => { if (document.hidden && !onderweg) stopVolgen(); else if (wachtend.length) zoekLocatie(); else warmLocatieOp(); }); }
   const opnieuw = () => kleurKaart();
   matchMedia('(prefers-color-scheme: dark)').addEventListener('change', opnieuw);
   new MutationObserver(opnieuw).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
