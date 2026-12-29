@@ -1,4 +1,5 @@
 import * as S from './wandelingen.js';
+import { noteer, maakRapport } from './rapport.js';
 
 const $ = (id) => document.getElementById(id);
 const L = window.L;
@@ -170,6 +171,8 @@ function zoek({ inBeeld = true } = {}) {
   if (inBeeld) beleef = null; // een nieuwe keuze; caches of afstand tot het pad wijzigen niet
   getoond = 6;
   const goed = bewaar();
+  if (!goed) noteer('Bewaren in de browser mislukt');
+  noteer(`Zoeken: ${staat.soort === 'ab' ? 'van A naar B' : 'rondje'}, ${staat.km} km, tot ${staat.marge} m van het pad, ${lijst.length} gevonden`);
   vulPunten();
   toonCaches(!goed && staat.caches.length ? 'De caches staan op de kaart, maar je browser kan ze niet bewaren.' : '');
   toonLijst();
@@ -367,6 +370,7 @@ function logKnop(c) {
     if (al) delete staat.log[c.code];
     else staat.log[c.code] = { naam: c.naam, op: new Date().toISOString() };
     herteken(knop, c);
+    noteer(al ? 'Log ongedaan gemaakt' : 'Cache gelogd');
   });
   return knop;
 }
@@ -426,6 +430,7 @@ function toonCache(c) {
       c.begin ??= c.punt; c.punt = p; c.opgelost = true;
       herteken(null, c);
       kaart.setView([p[1], p[0]], 16, { animate: false });
+      noteer('Oplossing van een cache ingevuld');
     });
     delen.push(vorm);
   }
@@ -447,7 +452,14 @@ async function importeer(bestand) {
   $('cachestand').textContent = `${naam} wordt gelezen…`;
   toost('Je bestand wordt gelezen…', 0);
   await new Promise((r) => { setTimeout(r, 30); }); // laat de melding eerst verschijnen
-  await verwerk(bestand, naam);
+  const begin = performance.now(), soort = bestand.name.match(/\.(gpx|zip|loc|json|xml)$/i)?.[0].toLowerCase() || 'andere extensie';
+  try { await verwerk(bestand, naam); } catch (e) {
+    noteer(`FOUT bij import: ${e.message}`);
+    toonCaches('Er ging iets mis bij het lezen van je bestand. Maak onderaan een debugrapport.');
+  }
+  staat.import = `${soort}, ${(bestand.size / 1e6).toFixed(1)} MB, ${Math.round(performance.now() - begin)} ms. ${$('cachestand').textContent.replace(naam, 'Bestand')}`;
+  noteer(`Import: ${staat.import}`);
+  bewaar();
   const fout = $('cachestand').className === 'fout';
   toost(fout ? $('cachestand').textContent : `Gelukt: ${staat.caches.length} plekken op de kaart.`, fout ? 12000 : 5000);
 }
@@ -519,11 +531,11 @@ function vraagLocatie() {
       ik = ik ? ik.setLatLng(p) : L.circleMarker(p, { pane: 'ik', radius: 8, weight: 3, color: '#fff', fillColor: '#1769d2', fillOpacity: 1, interactive: false }).addTo(kaart);
       wachtend.forEach((w) => w.klaar([p[1], p[0]]));
       wachtend = [];
-    }, () => {
+    }, (fout) => {
       if (ik) return; // even geen signaal: de laatste plaats blijft staan
       navigator.geolocation.clearWatch(volgt);
       volgt = undefined;
-      wachtend.forEach((w) => w.mislukt());
+      wachtend.forEach((w) => w.mislukt(new Error(['', 'geweigerd', 'geen signaal', 'duurde te lang'][fout.code] || 'onbekend')));
       wachtend = [];
     }, { enableHighAccuracy: true, timeout: 15000 });
   });
@@ -534,9 +546,10 @@ async function metLocatie(knop, melding, doe) {
   try {
     const p = await vraagLocatie();
     const { knoop, meter } = S.dichtsteKnoop(net, p);
+    noteer(`Locatie gekregen, ${meter > 5000 ? 'buiten' : 'binnen'} de kaart`);
     if (meter > 5000) melding('Je bent te ver van de Westkust om op deze kaart te staan.');
     else { melding(''); doe(p, knoop); }
-  } catch { melding('Je locatie is niet beschikbaar. Kijk of je browser ze mag gebruiken.'); }
+  } catch (e) { noteer(`Locatie niet gekregen${e?.message ? `: ${e.message}` : ''}`); melding('Je locatie is niet beschikbaar. Kijk of je browser ze mag gebruiken.'); }
   knop.disabled = false;
 }
 
@@ -574,15 +587,48 @@ function locatieKnoppen() {
   $('hier').addEventListener('click', () => metLocatie($('hier'), (t) => { if (t) $('tip').textContent = t; }, (_, knoop) => { staat.van = knoop; zoek(); }));
 }
 
+// ---------- Debugrapport ----------
+
+async function toonRapport() {
+  const tekst = await maakRapport([
+    `Caches op de kaart: ${staat.caches.length}, in het logboek: ${Object.keys(staat.log).length}`,
+    `Opslag: ${Math.round(JSON.stringify(staat).length / 1024)} kB`,
+    `Laatste import: ${staat.import || 'geen'}`,
+  ]);
+  const vak = el('textarea', { id: 'rapporttekst', readOnly: true, value: tekst, rows: 14, ariaLabel: 'Debugrapport' });
+  const melding = el('span', { role: 'status' });
+  const kopie = el('button', { type: 'button', textContent: 'Kopiëren' });
+  kopie.addEventListener('click', async () => {
+    vak.select();
+    try { await navigator.clipboard.writeText(tekst); melding.textContent = 'Gekopieerd.'; }
+    catch { melding.textContent = document.execCommand('copy') ? 'Gekopieerd.' : 'Kopieer de geselecteerde tekst zelf.'; }
+  });
+  const rij = el('div', { className: 'rij' }, kopie);
+  if (navigator.canShare?.({ text: tekst })) {
+    const deel = el('button', { type: 'button', textContent: 'Delen' });
+    deel.addEventListener('click', () => navigator.share({ text: tekst }).catch(() => {}));
+    rij.append(deel);
+  }
+  rij.append(melding);
+  $('cachenaam').textContent = 'Debugrapport';
+  $('cacheinhoud').replaceChildren(
+    el('p', { textContent: 'Dit is alles wat erin staat. Je locatie, je bestand, de namen van caches en je gekozen startpunt zitten er niet in, alleen of je binnen de kaart was. Schatpad verstuurt niets: je kopieert of deelt het zelf.' }), rij, vak);
+  $('cachevenster').showModal();
+  $('cachevenster').scrollTop = 0;
+}
+
 // ---------- Start ----------
 
 async function start() {
+  noteer('Schatpad geopend');
+  $('rapport').addEventListener('click', toonRapport);
   let data;
   try {
     const [netwerk, k] = await Promise.all([haal('data/netwerk.json'), haal('data/kaart.json')]);
     net = S.maakNetwerk(netwerk); data = k;
     belevingen = (await haal('data/belevingen.json').catch(() => [])).filter((b) => /^https:\/\//.test(b.url));
-  } catch {
+  } catch (e) {
+    noteer(`FOUT bij laden: ${e.message}`);
     $('lijstkop').textContent = 'De kaart kon niet geladen worden. Herlaad de pagina.';
     return;
   }
@@ -614,7 +660,7 @@ async function start() {
   $('marge').addEventListener('change', () => { staat.marge = Number($('marge').value); zoek({ inBeeld: false }); });
   $('bestand').addEventListener('change', (e) => { const f = e.target.files[0]; if (f) importeer(f); });
   $('bestand').addEventListener('click', (e) => { e.target.value = ''; }); // zo kun je hetzelfde bestand opnieuw kiezen
-  $('wis').addEventListener('click', () => { staat.caches = []; staat.overgeslagen = ''; zoek({ inBeeld: false }); });
+  $('wis').addEventListener('click', () => { staat.caches = []; staat.overgeslagen = ''; noteer('Caches gewist'); zoek({ inBeeld: false }); });
   $('meer').addEventListener('click', () => { getoond += 12; toonLijst(); });
   addEventListener('dragover', (e) => e.preventDefault());
   addEventListener('drop', (e) => { e.preventDefault(); const f = e.dataTransfer.files[0]; if (f) importeer(f); });
@@ -642,19 +688,20 @@ async function start() {
 const alsApp = !window.claude && 'serviceWorker' in navigator && isSecureContext && 'caches' in window;
 if (alsApp) {
   document.head.append(el('link', { rel: 'manifest', href: 'manifest.webmanifest' }));
-  navigator.serviceWorker.register('sw.js').catch(() => {});
+  navigator.serviceWorker.register('sw.js').catch((e) => noteer(`FOUT bij installeren: ${e.message}`));
 }
 
 async function ontvangGedeeld() {
   if (location.search !== '?gedeeld') return;
   history.replaceState(null, '', location.pathname);
+  noteer('Gedeeld bestand ontvangen');
   try {
     const la = await caches.open('schatpad-gedeeld'), r = await la.match('bestand');
     if (!r) throw new Error('leeg');
     const naam = decodeURIComponent(r.headers.get('x-naam') || 'gedeeld.gpx');
     await importeer(new File([await r.blob()], naam));
     await la.delete('bestand');
-  } catch { toonCaches('Het gedeelde bestand kwam niet aan. Kies het hieronder zelf.'); }
+  } catch (e) { noteer(`FOUT bij delen: ${e.message}`); toonCaches('Het gedeelde bestand kwam niet aan. Kies het hieronder zelf.'); }
 }
 
 start();

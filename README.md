@@ -11,6 +11,8 @@ Schatpad stelt wandelingen voor over bewegwijzerde wandelknooppunten, met onderw
 
 Schatpad leest je bestand in je browser. Het gaat naar geen enkele server, en er staan geen geocaches in deze repo. Ook je logboek staat alleen in je browser.
 
+Werkt er iets niet? Onderaan maak je een debugrapport. Je ziet eerst wat erin staat en deelt het zelf; er wordt niets vanzelf verstuurd. Je locatie en je caches staan er niet in.
+
 Schatpad hoort niet bij Geocaching.com, Opencaching of c:geo.
 
 ## Welke bestanden werken
