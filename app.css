@@ -123,8 +123,8 @@ ol { list-style: none; margin: 0; padding: 0; }
 .log { border-color: var(--cache); }
 .log.aan { background: var(--k-net); border-color: var(--k-net); color: var(--papier); }
 .zacht, .stappen .zacht { color: var(--zacht); font-size: 14px; margin: 0; }
-#logvak, #verborgenvak, #mijnvak { margin-top: 16px; border-top: 1px solid var(--lijn); padding-top: 8px; }
-#logvak summary, #verborgenvak summary, #mijnvak summary { font-weight: 700; font-size: 16px; min-height: 44px; padding-top: 10px; }
+#logvak, #nakijkvak, #verborgenvak, #mijnvak { margin-top: 16px; border-top: 1px solid var(--lijn); padding-top: 8px; }
+#logvak summary, #nakijkvak summary, #verborgenvak summary, #mijnvak summary { font-weight: 700; font-size: 16px; min-height: 44px; padding-top: 10px; }
 dialog.blad { width: min(100vw, 560px); max-width: none; max-height: 82dvh; margin: auto auto 0; padding: 0; border: 0; border-radius: 12px 12px 0 0; background: var(--papier); color: var(--inkt); overflow-y: auto; }
 dialog.blad::backdrop { background: rgb(0 0 0 / .45); }
 .venster { padding: 0 16px 28px; }

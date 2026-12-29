@@ -1042,54 +1042,51 @@ const isBonus = (naam, kenmerken, tekst) => kenmerken.includes('bonus cache') ||
   || /waarden? nodig uit|waarde[ns] .{0,20}uit de .{0,20}caches|for the final offensive|eindoffensief/i.test(tekst);
 
 const VRAAG = /hoeveel|\btel (het|de|alle)\b|\bnoteer\b|\bneem (het|de)\b|welke?( \w+)? (nummer|getal|jaar|jaartal|letter|cijfer|datum|woord|naam|kleur)|wat is het \w*(nummer|jaartal|getal)|how many|\bcount\b|(what|which)( is the)? (number|year|date|letter|word|name|colou?r)|combien|compte[rz]|quel(le)?s? (est |sont )?(le |la |l')?(num[ée]ro|nombre|ann[ée]e|date|lettre|chiffre|mot|nom|couleur)|wie ?viele?|z[äa]hlen? |welche[srn]? (zahl|nummer|jahr|buchstabe)|in welk jaar|\b(staat|hangt) een (nummer|getal|jaartal)/i;
-const DING = /\b(info)?bord(en|je|jes)?\b|\bpa(al|len|altje)\b|lantaarn|wegwijzer|huisnummer|\bgebouw|\bmuur|vlaggenmast|verlichting|gedenk|plaquette|plakkaat|\b(stand)?beeld(en|je)?\b|monument|\bkerk|kapel|\bbank(en|je|jes)?\b|\btrap(pen|je)?\b|grafst|ingang|gevel|\bdeur|hekken|\bhek\b|\braam\b|\bramen\b|\bdijk\b|\bbrug|\bsigns?\b|information board|plaque|\bplate\b|statue|\bbench|\bsteps\b|\bdoors?\b|church|chapel|\bstones?\b|\bbuilding|\bwindows?\b|lamp ?post|bridge|panneau|poteau|\bbancs?\b|[ée]glise|chapelle|marches|escalier|fen[êe]tre|\bporte\b|\bpont\b|\bschild(er)?\b|\btafel|denkmal|laterne|kirche|treppe|stufen|fenster|gel[äa]nder|br[üu]cke/i;
 const TER_PLAATSE = /ter plaatse|ter plekke|\bon[- ]site\b|on location|\bat the location\b|sur place|vor ort/i;
 // Dit maakt er een raadsel voor thuis van, waar het ook in de uitleg staat.
-const THUIS = /thuis op te lossen|\binternet\b|\bwww\b.{0,60}op te zoeken|(at|from) home|before you leave|[àa] la maison|zu ?hause|google(?! ?maps)|wikipedia|street ?view|sudoku|kruiswoord|crossword|kreuzwort|mots crois|\bpuzz|\br[äa]tsel|\braadsel|[ée]nigme|ontcijfer|decipher|decode|geheime code|geheimschrift|kraak|\bcipher|verschoven/i;
+const THUIS = /thuis op te lossen|woordwaarde|verjaardag|\bhoe oud\b|\binternet\b|\bwww\b.{0,60}op te zoeken|(at|from) home|before you leave|[àa] la maison|zu ?hause|google(?! ?maps)|wikipedia|street ?view|sudoku|kruiswoord|crossword|kreuzwort|mots crois|\bpuzz|\br[äa]tsel|\braadsel|[ée]nigme|ontcijfer|decipher|decode|geheime code|geheimschrift|kraak|\bcipher|verschoven/i;
 // En dit is iets wat je moet weten, als het in of naast een vraag staat: over de eigenaar, of een weetje.
-const KENNIS = /\b(eigenaar|owners?|propri[ée]taire|besitzer|legger|CO)\b(?!ö)|wie (mij|ons) kent|vriend|friends|freunde|\bamis\b|ouderlijk|\bmijn (huis|vrouw|man|hond|kinder)|\bmy (house|wife|dog)|opzoeken|zoek op\b(?! (google ?maps|de kaart))|\b(was|ben|heb) ik\b|schaak|\bfilms?\b|\b(tv-?)?serie\b|geboren|\bborn\b|\bn[ée]e? (en|le)\b|trouwde|gebouwd|geopend|\bopende\b|dedicated|\bopened\b|\bbuilt\b|construit|er[öo]ffnet|eiffel|golden gate|brooklyn|empire state|liberty|libert[ée]|big ben|sixtijn|beatles|rolling stones/i;
+const KENNIS = /\b(eigenaar|owners?|propri[ée]taire|besitzer|legger|CO)\b(?!ö)|wie (mij|ons) kent|vriend(?!elijk)|friends|freunde|\bamis\b|ouderlijk|\bmijn (huis|vrouw|man|hond|kinder)|\bmy (house|wife|dog)|opzoeken|zoek op\b(?! (google ?maps|de kaart))|\b(was|ben|heb) ik\b|schaak|\bfilms?\b|\b(tv-?)?serie\b|geboren|\bborn\b|\bn[ée]e? (en|le)\b|trouwde|gebouwd|geopend|\bopende\b|dedicated|\bopened\b|\bbuilt\b|construit|er[öo]ffnet|eiffel|golden gate|brooklyn|empire state|liberty|libert[ée]|big ben|sixtijn|beatles|rolling stones/i;
 /**
- * Los je een Mystery ter plaatse op? Dan staat er een plek met letters of een som in ("N 51° 08.(A+B)") en vraagt een stap of
- * een zin naar iets wat je daar ziet, zoals een nummer op een paal. Het blijft een schatting; bij twijfel valt hij weg.
+ * Wat doe je met een onopgeloste Mystery? 'kaart': de plaatser geeft zelf aan dat je hem ter plaatse oplost, met een tussenstap
+ * die iets vraagt, het kenmerk Field Puzzle of die woorden. 'nakijken': er staat een plek met letters of een som in
+ * ("N 51° 08.(A+B)"), maar of je de antwoorden ter plaatse vindt, moet je zelf beoordelen. Anders ''.
  */
-function losJeTerPlaatseOp({ moeilijkheid, uitleg }, stappen) {
+function beoordeel({ moeilijkheid, uitleg }, stappen, kenmerken) {
   const plat = (s) => s.replace(/<(br|\/p|\/div|\/li)[^>]*>/gi, '\n').replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').replace(/&deg;/g, '°').replace(/&#39;|&rsquo;|’/g, "'")
     .replace(/[^.?!\n]*\bcertitude\b[^.?!\n]*/gi, '') // de vaste zin van een site die je antwoord nakijkt
     .replace(/\b(geen|niet)( \w+){0,3} (op (het )?internet|internet|thuis)[^.?!\n]*/gi, '').replace(/veldpuzzels?/gi, '');
   const tekst = plat(uitleg), stap = stappen.filter((s) => s.soort !== 'parking').map((s) => plat(s.uitleg)), alles = [tekst, ...stap].join('\n');
   const som = [...alles.matchAll(/(?:\b[NSZ]|breedte|\bnoord|\bnorth|\bnord)[\s:=]*\d{1,2}(?=[\s°.])([\s\S]{1,140}?)(?:\b[EOW]|lengte|\boost|\beast|\best|\bost)[\s:=]*\d{1,3}/gi)].some((m) => /[(A-Z]|\.\s*[a-z]{1,3}(?![a-z])/.test(m[1]));
-  if (!som || !(Number(moeilijkheid) <= 4) || THUIS.test(alles)) return false;
-  let zichtbaar = false;
-  for (const deel of [tekst, ...stap]) {
+  if (!som || !(Number(moeilijkheid) <= 4)) return '';
+  const metVraag = stap.some((s) => VRAAG.test(s));
+  if (THUIS.test(alles)) return metVraag ? 'nakijken' : '';
+  const weetje = [tekst, ...stap].some((deel) => {
     const zinnen = deel.split(/(?<=[.?!])\s+|\n+/);
-    for (const [i, z] of zinnen.entries()) {
-      if (!VRAAG.test(z)) continue;
-      const rond = zinnen.slice(Math.max(0, i - 1), i + 2).join(' ');
-      if (KENNIS.test(rond)) return false;
-      if (DING.test(rond) || TER_PLAATSE.test(rond)) zichtbaar = true;
-    }
-  }
-  return zichtbaar;
+    return zinnen.some((z, i) => VRAAG.test(z) && KENNIS.test(zinnen.slice(Math.max(0, i - 1), i + 2).join(' ')));
+  });
+  return !weetje && (metVraag || kenmerken.includes('field puzzle') || TER_PLAATSE.test(tekst)) ? 'kaart' : 'nakijken';
 }
 
 /**
- * Mag een Mystery op de kaart? Als je hem al oploste, als je hem met aanwijzingen ter plaatse oplost, of als een filmpje in de
+ * Mag een Mystery op de kaart? Als je hem al oploste, als je hem met aanwijzingen ter plaatse oplost, als jij hem erop zette, of als een filmpje in de
  * uitleg iedereen er gewoon naartoe brengt. Vraagt een raadsel misschien voorkennis, zoals wie de eigenaar is, dan valt het weg.
  */
-export const oplosbaar = (c) => c.soort !== 'mystery' || !!c.opgelost || !!c.terPlaatse
+export const oplosbaar = (c) => c.soort !== 'mystery' || !!c.opgelost || !!c.terPlaatse || !!c.zelf
   || (Number(c.moeilijkheid) > 0 && Number(c.moeilijkheid) <= 2 && /https?:\/\/([\w-]+\.)?(youtu\.be|youtube\.com|vimeo\.com)\//.test(JSON.stringify([c.uitleg, c.stappen])));
 
 /**
  * Leest de caches uit een of meer GPX-documenten die bij elkaar horen, uit c:geo of een andere app. `soort` van elke cache is:
  * doosje, challenge (ligt op het punt), multi, mystery (opdracht vooraf) of uitzicht (Virtual).
- * `bekend(code)` zegt of je een Mystery al in Schatpad oploste.
+ * `bekend(code)` zegt of je een Mystery al in Schatpad oploste of zelf op de kaart zette.
+ * In `nakijken` staan de Mystery's die je zelf moet beoordelen; die zitten niet in `caches`.
  */
 export function leesCaches(docs, bekend = () => false) {
   docs = [docs].flat();
   for (const doc of docs) {
     if (doc.getElementsByTagName('parsererror').length || !doc.getElementsByTagNameNS('*', 'gpx').length) throw new Error('geen-gpx');
   }
-  const caches = [], weg = {}, wegCodes = [], stappen = new Map();
+  const caches = [], nakijken = [], weg = {}, wegCodes = [], stappen = new Map();
   let totaal = 0;
   const alle = (e, naam) => Array.from(e.getElementsByTagNameNS('*', naam));
   const tekst = (e, naam) => (e && Array.from(e.childNodes).find((k) => k.localName === naam)?.textContent.trim()) || '';
@@ -1146,12 +1143,17 @@ export function leesCaches(docs, bekend = () => false) {
       // Heb je de puzzel in c:geo opgelost, dan is dit punt al de echte plek.
       if (/multi|mystery/.test(c.soort) && alle(w, 'LatBeforeCorrect').length) c.opgelost = true;
       Object.assign(c, { uitleg, stappen: eigen });
-      if (c.soort === 'mystery' && losJeTerPlaatseOp(c, eigen)) c.terPlaatse = true;
-      if (!oplosbaar(c) && !bekend(code)) { laatWeg('Mystery die je niet ter plaatse oplost'); continue; }
+      const wat = c.soort === 'mystery' && !c.opgelost ? beoordeel(c, eigen, kenmerken) : '';
+      if (wat === 'kaart') c.terPlaatse = true;
+      if (!oplosbaar(c) && !bekend(code)) {
+        if (wat) nakijken.push(c);
+        laatWeg(wat ? 'Mystery om zelf te bekijken' : 'Mystery die je niet ter plaatse oplost');
+        continue;
+      }
     }
     caches.push(c);
   }
-  return { caches, weg, wegCodes, totaal };
+  return { caches, nakijken, weg, wegCodes, totaal };
 }
 
 /** Ligt het doosje op dit punt? Bij een onopgeloste Multi of Mystery niet, bij een uitzicht is er geen. */

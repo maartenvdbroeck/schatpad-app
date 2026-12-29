@@ -41,7 +41,7 @@ function bewaar() {
 }
 const KEUZE = 'schatpad-wandeling';
 const start0 = { van: null, naar: null, op: 0 }; // zoals je de app de vorige keer achterliet
-const staat = { soort: 'rondje', km: '3-5', van: null, naar: null, marge: 100, volgorde: 'caches', log: {}, oplossingen: {}, verborgen: {}, wandelingen: [], filter: {}, ...bewaard(), apart: [] };
+const staat = { soort: 'rondje', km: '3-5', van: null, naar: null, marge: 100, volgorde: 'caches', log: {}, oplossingen: {}, verborgen: {}, nakijken: {}, wandelingen: [], filter: {}, ...bewaard(), apart: [] };
 for (const id of ['van', 'naar', 'op']) { start0[id] = staat[id] ?? null; if (id !== 'op') staat[id] = null; }
 for (const c of staat.caches) if (c.begin) staat.oplossingen[c.code] ??= c.punt; // uit oudere versies
 const nietOplosbaar = staat.caches.filter((c) => !S.oplosbaar(c)).length; // bewaard door een versie met een ruimere regel
@@ -1168,6 +1168,7 @@ function toonCaches(fout) {
   $('wis').hidden = !n;
   $('margevak').hidden = $('filtervak').hidden = !n;
   toonLog();
+  toonNakijken();
   toonVerborgen();
   toonMijn();
 }
@@ -1271,13 +1272,17 @@ function toonCache(c) {
   delen.push(el('p', { className: 'zacht', textContent: samen([SOORT[c.soort] || SOORT.doosje, c.moeilijkheid && `moeilijkheid ${c.moeilijkheid}`, c.terrein && `terrein ${c.terrein}`, GROOTTE[c.grootte?.toLowerCase()], c.code]) }));
   if (c.soort === 'challenge') delen.push(el('p', { textContent: 'Het doosje ligt op dit punt. In Schatpad log je het meteen; de voorwaarde hieronder geldt alleen op Geocaching.com.' }));
   if (c.soort === 'uitzicht') delen.push(el('p', { textContent: 'Hier ligt geen doosje: het is een plek om te bekijken.' }));
-  const opdracht = c.soort === 'multi' || c.soort === 'mystery';
-  if (opdracht) delen.push(el('p', { textContent: c.opgelost ? 'Dit punt is de plek die jij gevonden hebt.' : c.soort === 'multi' ? 'Je begint op dit punt. Met de uitleg hieronder vind je de plek van het doosje.' : c.terPlaatse ? 'Het doosje ligt niet op dit punt. Volgens de uitleg los je dit ter plaatse op.' : 'Het doosje ligt niet op dit punt. Los eerst de opdracht hieronder op.' }));
+  const opdracht = c.soort === 'multi' || c.soort === 'mystery', kijkNa = staat.nakijken[c.code] === c;
+  if (opdracht) delen.push(el('p', { textContent: c.opgelost ? 'Dit punt is de plek die jij gevonden hebt.' : c.soort === 'multi' ? 'Je begint op dit punt. Met de uitleg hieronder vind je de plek van het doosje.' : c.terPlaatse ? 'Het doosje ligt niet op dit punt. Volgens de uitleg los je dit ter plaatse op.' : kijkNa ? 'Het doosje ligt niet op dit punt. Lees de uitleg en beslis zelf of je dit ter plaatse kunt oplossen.' : 'Het doosje ligt niet op dit punt. Los eerst de opdracht hieronder op.' }));
   const rij = el('div', { className: 'rij' });
-  if (c.soort !== 'uitzicht') rij.append(logKnop(c));
+  if (kijkNa) {
+    const erop = el('button', { type: 'button', textContent: 'Toon op kaart' });
+    erop.addEventListener('click', () => { v.close(); zetErop(c); });
+    rij.append(erop);
+  } else if (c.soort !== 'uitzicht') rij.append(logKnop(c));
   const film = [c.uitleg, ...(c.stappen || []).map((s) => s.uitleg)].flatMap((u) => u || []).find((d) => Array.isArray(d) && /^https?:\/\/([\w-]+\.)?(youtu\.be|youtube\.com|vimeo\.com)\//.test(d[1]));
   if (film) rij.append(link('Filmpje openen', film[1], 'knop'));
-  const route = routeKnop(c);
+  const route = !kijkNa && routeKnop(c);
   if (route) rij.append(route);
   delen.push(rij);
   if (c.hint) delen.push(el('details', {}, el('summary', { textContent: 'Toon hint' }), el('p', { textContent: c.hint })));
@@ -1294,6 +1299,7 @@ function toonCache(c) {
       if (!p) { melding.textContent = 'Dit zijn geen volledige coördinaten.'; return; }
       if (S.afstand(p, c.begin || c.punt) > 10000) { melding.textContent = 'Deze plek ligt meer dan 10 km van het startpunt. Kijk de cijfers na.'; return; }
       c.begin ??= c.punt; c.punt = p; c.opgelost = true;
+      if (kijkNa) { delete staat.nakijken[c.code]; staat.caches.push(c); }
       staat.caches = [...staat.caches]; // gewijzigd, dus opnieuw bewaren
       herteken(null, c);
       kaart.setView([p[1], p[0]], 16, { animate: false });
@@ -1330,6 +1336,32 @@ function toonWeer(code) {
 function naVerbergen() {
   zoek({ inBeeld: false, vorige: huidige() });
   if (onderweg) { legCaches(); toonOnderweg(); }
+}
+/** Mystery's waarvan de app niet kan zien of je ze ter plaatse oplost: je leest de uitleg en beslist zelf. */
+function toonNakijken() {
+  const rij = Object.values(staat.nakijken).sort((a, b) => a.naam.localeCompare(b.naam));
+  $('nakijkvak').hidden = !rij.length;
+  $('nakijkkop').textContent = `Zelf te bekijken: ${tel(rij.length, 'Mystery', "Mystery's")}`;
+  $('nakijken').replaceChildren(...rij.map((c) => {
+    const open = el('button', { type: 'button', className: 'tekstknop', textContent: c.naam }), knop = el('button', { type: 'button', textContent: 'Toon op kaart', ariaLabel: `${c.naam} op de kaart tonen` });
+    open.addEventListener('click', () => toonCache(c));
+    knop.addEventListener('click', () => zetErop(c));
+    return el('li', {}, el('div', {}, open, el('p', { textContent: samen([c.moeilijkheid && `moeilijkheid ${c.moeilijkheid}`, c.terrein && `terrein ${c.terrein}`]) })), knop);
+  }));
+}
+function zetErop(c) {
+  delete staat.nakijken[c.code];
+  c.zelf = true;
+  staat.caches = [...staat.caches, c];
+  filter();
+  naVerbergen();
+  noteer('Mystery zelf op de kaart gezet');
+  toost(`${c.naam} staat op de kaart.`, 8000, () => {
+    delete c.zelf;
+    staat.caches = staat.caches.filter((k) => k !== c); staat.apart = staat.apart.filter((k) => k !== c);
+    staat.nakijken[c.code] = c;
+    naVerbergen();
+  });
 }
 function toonVerborgen() {
   const rij = Object.entries(staat.verborgen);
@@ -1388,6 +1420,10 @@ function kortUitleg(delen, max = 2500) {
   return uit;
 }
 
+const metLeesbareUitleg = (c) => (c.uitleg === undefined ? c : { ...c, uitleg: leesUitleg(c.uitleg), stappen: c.stappen.map((s) => ({ ...s, uitleg: leesUitleg(s.uitleg) })) });
+/** Zette je deze Mystery zelf op de kaart? Dan blijft hij daar, ook na een nieuw bestand. */
+const zelfErop = (code) => [...staat.caches, ...staat.apart].some((c) => c.code === code && c.zelf);
+
 async function verwerk(bestand, naam) {
   let bytes;
   try { bytes = new Uint8Array(await bestand.arrayBuffer()); } catch {
@@ -1419,12 +1455,15 @@ async function verwerk(bestand, naam) {
     return;
   }
   let gelezen;
-  try { gelezen = S.leesCaches(teksten.map((t) => new DOMParser().parseFromString(S.schoneXml(t), 'text/xml')), (code) => !!staat.oplossingen[code]); } catch {
+  try { gelezen = S.leesCaches(teksten.map((t) => new DOMParser().parseFromString(S.schoneXml(t), 'text/xml')), (code) => !!staat.oplossingen[code] || zelfErop(code)); } catch {
     toonCaches(`${naam} is geen leesbaar GPX-bestand (${Math.ceil(bytes.length / 1024)} kB). Exporteer je caches opnieuw als GPX.`);
     return;
   }
-  const { caches, weg, wegCodes, totaal } = gelezen;
+  const { caches, nakijken, weg, wegCodes, totaal } = gelezen;
   if (!totaal) { toonCaches(`In ${naam} staan geen geocaches.`); return; }
+  for (const c of caches) { delete staat.nakijken[c.code]; if (zelfErop(c.code)) c.zelf = true; }
+  for (const code of wegCodes) delete staat.nakijken[code];
+  for (const c of nakijken) if (!c.gevonden && !staat.verborgen[c.code]) staat.nakijken[c.code] = metLeesbareUitleg(c);
   const open = caches.filter((c) => !c.gevonden), nieuw = open.filter((c) => !staat.verborgen[c.code]);
   const redenen = [
     ['al gevonden volgens je bestand', caches.length - open.length], ['door jou verborgen', open.length - nieuw.length], ...Object.entries(weg).sort((a, b) => b[1] - a[1]),
@@ -1435,10 +1474,7 @@ async function verwerk(bestand, naam) {
   }
   // Wat al op de kaart stond, blijft: zo bouw je streek per streek op. Wat in het bestand staat, vervangt de oude versie.
   const vers = new Set([...caches.map((c) => c.code), ...wegCodes]), rest = [...staat.caches, ...staat.apart].filter((c) => !vers.has(c.code));
-  staat.caches = [...rest, ...nieuw.map(metOplossing).map((c) => (c.soort === 'doosje' ? { ...c, uitleg: c.uitleg && kortUitleg(leesUitleg(c.uitleg)) } : {
-    ...c,
-    ...(c.uitleg !== undefined ? { uitleg: leesUitleg(c.uitleg), stappen: c.stappen.map((s) => ({ ...s, uitleg: leesUitleg(s.uitleg) })) } : {}),
-  }))];
+  staat.caches = [...rest, ...nieuw.map(metOplossing).map((c) => (c.soort === 'doosje' ? { ...c, uitleg: c.uitleg && kortUitleg(leesUitleg(c.uitleg)) } : metLeesbareUitleg(c)))];
   staat.apart = [];
   filter();
   staat.overgeslagen = ` In je laatste bestand stonden er ${totaal}.${redenen ? ` Weggelaten: ${redenen}.` : ''}${rest.length ? ` ${rest.length} van eerder bleven staan.` : ''}`;
@@ -1878,9 +1914,9 @@ async function start() {
   $('marge').addEventListener('change', () => { staat.marge = Number($('marge').value); zoek({ inBeeld: false, vorige: lijst[gekozen]?.via ? lijst[gekozen] : null }); });
   $('bestand').addEventListener('change', (e) => { const f = e.target.files[0]; if (f) importeer(f); });
   $('bestand').addEventListener('click', (e) => { e.target.value = ''; }); // zo kun je hetzelfde bestand opnieuw kiezen
-  $('wis').addEventListener('click', () => { const { caches, apart, overgeslagen } = staat, w = lijst[gekozen];
-    staat.caches = []; staat.apart = []; staat.overgeslagen = ''; noteer('Caches gewist'); zoek({ inBeeld: false, vorige: w });
-    toost('Je caches zijn gewist. Je logboek en oplossingen blijven.', 8000, () => { Object.assign(staat, { caches, apart, overgeslagen }); zoek({ inBeeld: false, vorige: w }); });
+  $('wis').addEventListener('click', () => { const { caches, apart, nakijken, overgeslagen } = staat, w = lijst[gekozen];
+    staat.caches = []; staat.apart = []; staat.nakijken = {}; staat.overgeslagen = ''; noteer('Caches gewist'); zoek({ inBeeld: false, vorige: w });
+    toost('Je caches zijn gewist. Je logboek en oplossingen blijven.', 8000, () => { Object.assign(staat, { caches, apart, nakijken, overgeslagen }); zoek({ inBeeld: false, vorige: w }); });
   });
   $('terugnaar').addEventListener('click', naarEigen);
   for (const [id, naam] of [['fmoeilijk', 'moeilijk'], ['fterrein', 'terrein'], ['fgroot', 'groot']]) {

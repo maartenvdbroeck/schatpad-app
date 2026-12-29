@@ -438,17 +438,24 @@ test('rondjes blijven snel waar heel veel paden samenkomen', () => {
   assert.ok(r.length > 20 && Date.now() - begin < 3000);
 });
 
-test('een Mystery mag als je hem ter plaatse oplost, niet als hij voorkennis of een puzzel thuis vraagt', () => {
-  const mag = (uitleg, { d = 2, stap = '' } = {}) => lees(gpx(`<wpt lat="51.1" lon="2.6"><name>GCX1</name><type>Geocache|Unknown Cache</type><groundspeak:cache xmlns:groundspeak="g" available="True" archived="False"><groundspeak:name>Proef</groundspeak:name><groundspeak:type>Unknown Cache</groundspeak:type><groundspeak:difficulty>${d}</groundspeak:difficulty><groundspeak:terrain>1.5</groundspeak:terrain><groundspeak:long_description>${uitleg}</groundspeak:long_description></groundspeak:cache></wpt>${
-    stap && `<wpt lat="0" lon="0"><name>S1</name><cmt>${stap}</cmt><desc>Stap</desc><type>Waypoint|Virtual Stage</type><gsak:wptExtension xmlns:gsak="s"><gsak:Parent>GCX1</gsak:Parent></gsak:wptExtension></wpt>`}`)).caches.length === 1;
-  assert.ok(mag('Hoeveel treden heeft de trap? Dat is A. Doosje: N 51° 06.(A+100) E 002° 39.456'));
-  assert.ok(mag('Look around. How many stones are on the monument? Go to N51 06.1AB E002 39.45C'));
+test('een Mystery komt op de kaart als de plaatser een vraag ter plaatse stelt; twijfel kijk je zelf na', () => {
+  const wat = (uitleg, { d = 2, stap = '', kenmerk = '' } = {}) => lees(gpx(`<wpt lat="51.1" lon="2.6"><name>GCX1</name><type>Geocache|Unknown Cache</type><groundspeak:cache xmlns:groundspeak="g" available="True" archived="False"><groundspeak:name>Proef</groundspeak:name><groundspeak:type>Unknown Cache</groundspeak:type><groundspeak:difficulty>${d}</groundspeak:difficulty><groundspeak:terrain>1.5</groundspeak:terrain>${kenmerk && `<groundspeak:attributes><groundspeak:attribute id="47" inc="1">${kenmerk}</groundspeak:attribute></groundspeak:attributes>`}<groundspeak:long_description>${uitleg}</groundspeak:long_description></groundspeak:cache></wpt>${
+    stap && `<wpt lat="0" lon="0"><name>S1</name><cmt>${stap}</cmt><desc>Stap</desc><type>Waypoint|Virtual Stage</type><gsak:wptExtension xmlns:gsak="s"><gsak:Parent>GCX1</gsak:Parent></gsak:wptExtension></wpt>`}`));
+  const mag = (...a) => wat(...a).caches.length === 1, kijk = (...a) => wat(...a).nakijken.length === 1;
+  assert.ok(kijk('Hoeveel treden heeft de trap? Dat is A. Doosje: N 51° 06.(A+100) E 002° 39.456'));
+  assert.ok(kijk('Look around. How many stones are on the monument? Go to N51 06.1AB E002 39.45C'));
   assert.ok(mag('Doosje op N51 06.(A+100) E002 39.456', { d: 3.5, stap: 'Links staat een paal. Welk nummer staat erop?' }));
-  assert.ok(mag('Aan de kerk is een trap. Hoeveel treden telt ze? N51 06.abc E002 39.456'));
-  assert.ok(mag('Neem het nummer op de paal. De cache ligt op deze coördinaten: N51 06.(A+100) E002 39.456'));
-  assert.ok(mag('Niet thuis op te lossen. Hoeveel ramen heeft de kapel? N51 06.(A+100) E002 39.456'));
+  assert.ok(kijk('Aan de kerk is een trap. Hoeveel treden telt ze? N51 06.abc E002 39.456'));
+  assert.ok(kijk('Neem het nummer op de paal. De cache ligt op deze coördinaten: N51 06.(A+100) E002 39.456'));
+  assert.ok(kijk('Niet thuis op te lossen. Hoeveel ramen heeft de kapel? N51 06.(A+100) E002 39.456'));
   assert.ok(mag('A.', { stap: 'Zoek op Google maps de stip. Welk nummer heeft de paal? N51 06.(A+100) E002 39.456' }));
   for (const t of ['Hoeveel treden heeft de trap? In welk jaar is de eigenaar geboren?', 'Los deze sudoku op. Hoeveel ramen telt het monument?', 'Zie Wikipedia: hoeveel treden heeft de trap?', 'Welk nummer hangt aan mijn deur? Wie mij kent, weet het.', 'How many doors does my house have?', "Quel est le nom du pont où le propriétaire s'est marié ?", 'Wie viele Türen hat das Haus? Nur Freunde wissen es. Welche Zahl steht am Schild?']) assert.ok(!mag(`${t} N51 06.(A+100) E002 39.456`), t);
+  assert.ok(mag('Hoeveel treden heeft de trap? N51 06.(A+100) E002 39.456', { kenmerk: 'Field puzzle' }));
+  assert.ok(mag('Je lost dit ter plaatse op. Hoeveel treden heeft de trap? N51 06.(A+100) E002 39.456'));
+  assert.ok(kijk('N51 06.(A+100) E002 39.456', { stap: 'Welk nummer had het huis van de eigenaar?' }));
+  assert.ok(!kijk('Los de sudoku op. N51 06.(A+100) E002 39.456'));
+  assert.ok(!kijk('Een puzzel zonder plek.'));
+  assert.ok(!kijk('Voor de verjaardag van Jo. Weet je hoe oud Jo wordt? Dat is A. N51 (A+1) (2*A) E002 (A) (A+3)'));
   assert.ok(!mag('Wie is de eigenaar? Vul je antwoord in de checker in.'));
   assert.ok(!mag('N51 06.(A+100) E002 39.456. A is het jaar waarin de schrijver geboren werd.'));
   assert.ok(!mag('Hoeveel treden heeft de trap? Je vindt het op internet. N51 06.(A+100) E002 39.456'));
