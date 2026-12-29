@@ -1,5 +1,7 @@
 import * as S from './wandelingen.js';
 import * as T from './tegels.js';
+import * as K from './koppeling.js';
+import { haalOp, zetWeg } from './bewaarplek.js';
 import { noteer, maakRapport, meldLink, MELDING } from './rapport.js';
 
 const $ = (id) => document.getElementById(id);
@@ -15,33 +17,61 @@ function el(naam, props = {}, ...kinderen) {
 const OPSLAG = 'schatpad-1';
 const lees = (naam, plek = localStorage) => { try { return JSON.parse(plek.getItem(naam)); } catch { return null; } };
 const schrijf = (naam, wat, plek = localStorage) => { try { plek.setItem(naam, JSON.stringify(wat)); return true; } catch { return false; } };
-function bewaard() {
+const CACHES = `${OPSLAG}-caches`, WAAR = `${OPSLAG}-plek`; // staat er 'databank' in WAAR, dan staan de caches daar en niet meer in localStorage
+let databank = true, leesfout = false;
+async function bewaard() {
   const s = lees(OPSLAG) || {};
-  s.caches = lees(`${OPSLAG}-caches`) || s.caches || [];
+  s.caches = lees(CACHES) || s.caches || [];
+  if (lees(WAAR) !== 'databank') return s;
+  try {
+    const { rij, nakijken, verborgen } = await haalOp('caches').catch(() => haalOp('caches')) || { rij: [], nakijken: {}, verborgen: {} };
+    Object.assign(s, { caches: rij, nakijken, verborgen });
+  } catch (e) {
+    noteer(`FOUT bij lezen van de caches: ${e.message}`);
+    leesfout = true; // dan niets over je caches heen schrijven
+  }
   return s;
 }
-// De caches staan apart: ze zijn groot en veranderen zelden. Zo blijft loggen vlot.
+// De caches, ook de verborgen en twijfelgevallen, staan apart van je logboek: ze zijn groot en veranderen zelden. Zo blijft loggen vlot en neemt een cache nooit de plaats van je logboek in.
 let cachesBewaard = null, uitlegBewaard = lees(OPSLAG)?.overgeslagen; // die uitleg hoort bij de bewaarde caches
+const zijlijst = () => [staat.nakijken, staat.verborgen].map((o) => Object.keys(o).join()).join('|');
+let zijBewaard = '';
 function bewaar() {
-  const { caches, apart, ...rest } = staat;
+  const { caches, apart, nakijken, verborgen, ...rest } = staat, zij = zijlijst();
   for (const id of ['van', 'naar']) rest[id] = Number.isInteger(staat[id]) ? [...net.knopen[staat[id]].punt, ...(net.knopen[staat[id]].straat ? [1] : [])] : start0[id]; // nummers gelden maar zolang de app open is
   rest.op = Date.now();
-  const goed = schrijf(OPSLAG, rest);
-  if (cachesBewaard === caches) return goed;
-  if (schrijf(`${OPSLAG}-caches`, [...caches, ...apart])) { cachesBewaard = caches; uitlegBewaard = rest.overgeslagen; return goed; }
+  if (leesfout) { schrijf(OPSLAG, rest); return !caches.length && !apart.length; }
+  const inDatabank = databank && lees(WAAR) === 'databank';
+  const goed = schrijf(OPSLAG, inDatabank ? rest : { ...rest, nakijken, verborgen });
+  if (cachesBewaard === caches && zijBewaard === zij) return goed;
+  if (databank) {
+    cachesBewaard = caches; zijBewaard = zij;
+    zetWeg('caches', { rij: [...caches, ...apart], nakijken, verborgen }).then(() => {
+      if (inDatabank || lees(WAAR) === 'databank') return;
+      if (schrijf(WAAR, 'databank')) { localStorage.removeItem(CACHES); schrijf(OPSLAG, rest); }
+    }, (e) => {
+      noteer(`Databank werkt niet: ${e.message}`);
+      databank = false; cachesBewaard = null;
+      if (!bewaar()) toonCaches(TEWEINIG());
+    });
+    return goed;
+  }
+  zijBewaard = zij;
+  if (schrijf(CACHES, [...caches, ...apart])) { localStorage.removeItem(WAAR); cachesBewaard = caches; uitlegBewaard = rest.overgeslagen; return goed; }
   // Te weinig plaats: de uitleg van gewone caches kan het best gemist worden. Lukt ook dat niet, dan blijven je vorige caches bewaard.
   const kaal = (c) => (c.soort === 'doosje' ? { ...c, uitleg: undefined, teGroot: true } : c);
   staat.caches = caches.map(kaal);
   staat.apart = apart.map(kaal);
   cachesBewaard = staat.caches;
-  if (schrijf(`${OPSLAG}-caches`, [...staat.caches, ...staat.apart])) { uitlegBewaard = rest.overgeslagen; return goed; }
+  if (schrijf(CACHES, [...staat.caches, ...staat.apart])) { localStorage.removeItem(WAAR); uitlegBewaard = rest.overgeslagen; return goed; }
   cachesBewaard = null;
-  schrijf(OPSLAG, { ...rest, overgeslagen: uitlegBewaard });
+  schrijf(OPSLAG, { ...rest, nakijken, verborgen, overgeslagen: uitlegBewaard });
   return false;
 }
+const TEWEINIG = () => leesfout ? 'Je browser kan je bewaarde caches nu niet lezen. Sluit Schatpad en open het opnieuw. Tot dan bewaart de app geen nieuwe caches.' : `De caches staan op de kaart, maar je browser heeft te weinig plaats om ze te bewaren. ${lees(CACHES)?.length ? 'Na herladen zie je je vorige caches weer.' : 'Na herladen zijn ze weg.'}`;
 const KEUZE = 'schatpad-wandeling';
 const start0 = { van: null, naar: null, op: 0 }; // zoals je de app de vorige keer achterliet
-const staat = { soort: 'rondje', km: '3-5', van: null, naar: null, marge: 100, volgorde: 'caches', log: {}, oplossingen: {}, verborgen: {}, nakijken: {}, geweigerd: {}, wandelingen: [], filter: {}, ...bewaard(), apart: [] };
+const staat = { soort: 'rondje', km: '3-5', van: null, naar: null, marge: 100, volgorde: 'caches', log: {}, oplossingen: {}, verborgen: {}, nakijken: {}, geweigerd: {}, wandelingen: [], filter: {}, ...await bewaard(), apart: [] };
 for (const id of ['van', 'naar', 'op']) { start0[id] = staat[id] ?? null; if (id !== 'op') staat[id] = null; }
 for (const c of staat.caches) if (c.begin) staat.oplossingen[c.code] ??= c.punt; // uit oudere versies
 const nietOplosbaar = staat.caches.filter((c) => !S.oplosbaar(c)).length; // bewaard door een versie met een ruimere regel
@@ -61,7 +91,8 @@ function filter() {
   staat.apart = alle.filter((_, i) => !mee[i]);
 }
 filter();
-cachesBewaard = nietOplosbaar ? null : staat.caches;
+zijBewaard = zijlijst();
+cachesBewaard = nietOplosbaar || (databank && lees(WAAR) !== 'databank' && staat.caches.length) ? null : staat.caches; // null: bij de eerste keer bewaren gaan ze naar de databank
 
 performance.setResourceTimingBufferSize?.(1500); // voor bewaarEerste
 const haal = async (pad) => {
@@ -801,7 +832,7 @@ function zoek({ inBeeld = true, vorige = null } = {}) {
   if (!goed) noteer('Bewaren in de browser mislukt');
   noteer(`Zoeken: ${staat.soort === 'ab' ? 'van A naar B' : 'rondje'}, ${staat.km} km, tot ${staat.marge} m van het pad, ${lijst.length} gevonden`);
   vulPunten();
-  toonCaches(!goed && staat.caches.length ? `De caches staan op de kaart, maar je browser heeft te weinig plaats om ze te bewaren. ${lees(`${OPSLAG}-caches`)?.length ? 'Na herladen zie je je vorige caches weer.' : 'Na herladen zijn ze weg.'}` : '');
+  toonCaches(!goed && staat.caches.length ? TEWEINIG() : '');
   toonLijst();
   toonBelevingen();
   tekenRoute(inBeeld);
@@ -1063,6 +1094,15 @@ async function naarEigen() {
 }
 
 async function openLink() {
+  const repo = location.hash.match(/^#koppel=([\w-]+\/[\w.-]+)$/)?.[1]; // vult alleen de naam in; de sleutel geef je zelf
+  if (repo) {
+    history.replaceState(history.state, '', location.pathname + location.search);
+    if (!lees(KOPPELING)?.repo) $('kopprepo').value = repo;
+    $('koppelvak').open = true;
+    $('kaartbestand').click();
+    $('koppelvak').scrollIntoView({ block: 'start' });
+    return;
+  }
   const horloge = location.hash.match(/^#(?:horloge$|log=([\w.,-]+)$)/);
   if (horloge) {
     history.replaceState(history.state, '', location.pathname + location.search);
@@ -1433,7 +1473,8 @@ const metLeesbareUitleg = (c) => (c.uitleg === undefined ? c : { ...c, uitleg: l
 /** Zette je deze Mystery zelf op de kaart? Dan blijft hij daar, ook na een nieuw bestand. */
 const zelfErop = (code) => [...staat.caches, ...staat.apart].some((c) => c.code === code && c.zelf);
 
-async function verwerk(bestand, naam, stappen) {
+/** `stil`: een bestand uit je eigen repo. Dan geeft dit de codes terug en tekent de roeper zelf opnieuw. */
+async function verwerk(bestand, naam, stappen, stil = false) {
   let bytes;
   try { bytes = new Uint8Array(await bestand.arrayBuffer()); } catch {
     toonCaches(`Je toestel gaf ${naam} niet door aan Schatpad. Bewaar het bestand eerst in Downloads en kies het daar.`);
@@ -1479,7 +1520,8 @@ async function verwerk(bestand, naam, stappen) {
   const redenen = [
     ['al gevonden volgens je bestand', caches.length - open.length], ['door jou verborgen', open.length - nieuw.length], ...Object.entries(weg).sort((a, b) => b[1] - a[1]),
   ].filter(([, k]) => k).map(([t, k]) => `${k} ${t}`).join(', ');
-  if (!nieuw.length) {
+  const codes = [...new Set([...gelezen.caches.filter((c) => !c.gevonden), ...gelezen.nakijken].map((c) => c.code).concat(gelezen.wegCodes.filter((code) => !gelezen.nietActief.includes(code))))]; // alles wat er nog is, ook wat niet op de kaart komt
+  if (!nieuw.length && !stil) {
     toonCaches(`${naam} is gelezen, maar er komen geen caches vanzelf op de kaart. Gelezen: ${totaal}.${redenen ? ` Weggelaten: ${redenen}.` : ''}${staat.caches.length ? ' Je vorige caches blijven staan.' : ''}`);
     return;
   }
@@ -1488,11 +1530,123 @@ async function verwerk(bestand, naam, stappen) {
   staat.caches = [...rest, ...nieuw.map(metOplossing).map((c) => (c.soort === 'doosje' ? { ...c, uitleg: c.uitleg && kortUitleg(leesUitleg(c.uitleg)) } : metLeesbareUitleg(c)))];
   staat.apart = [];
   filter();
+  if (stil) { staat.overgeslagen = ''; return codes; }
   staat.overgeslagen = ` In je laatste bestand stonden er ${totaal}.${redenen ? ` Weggelaten: ${redenen}.` : ''}${rest.length ? ` ${rest.length} van eerder bleven staan.` : ''}`;
   zoek({ inBeeld: false, vorige: lijst[gekozen]?.via ? lijst[gekozen] : null }); // wat je zelf uitbreidde, blijft staan
   // Laat meteen de caches zien, ook als ze niet langs de gekozen wandeling liggen: die in de buurt van je start, of anders allemaal.
   const hier = staat.van === null ? [] : nieuw.filter((c) => S.afstand(c.punt, net.knopen[staat.van].punt) < 6000);
   kaart.fitBounds(L.latLngBounds((hier.length ? hier : nieuw).map(({ punt: [x, y] }) => [y, x])), { padding: [40, 40], maxZoom: 16, animate: false });
+}
+
+// ---------- Caches uit je eigen repo ----------
+
+const KOPPELING = 'schatpad-koppeling'; // apart, zo komt de sleutel nooit in een rapport of kopie van je logboek
+let haaltOp = false;
+const wachtEven = () => new Promise((r) => { setTimeout(r, 30); });
+
+/** Haalt op wat er in je repo veranderde. `alles`: ook wat je al had. Geeft een fouttekst of ''. */
+async function werkBij({ alles = false, vanzelf = false } = {}) {
+  const k = lees(KOPPELING);
+  if (!k?.repo || haaltOp || onderweg) return '';
+  haaltOp = true;
+  toonKoppeling();
+  const zet = (nieuw) => { const nu = lees(KOPPELING); if (nu?.repo === k.repo && nu.sleutel === k.sleutel) schrijf(KOPPELING, { ...nu, ...nieuw }); }; // intussen ontkoppeld? Dan niets
+  let fout = '', gedaan = 0;
+  try {
+    const vorig = alles ? {} : k, { kop, op, nieuw, weg } = await K.watIsNieuw(k, vorig);
+    const mis = [];
+    if (nieuw.length || weg.length) {
+      const ophalen = `Nieuwe caches ophalen… `, bestanden = [];
+      for (const b of nieuw) { toost(`${ophalen}${bestanden.length + 1} van ${nieuw.length}`, 0); bestanden.push(await K.haalBestand(k, b.naam)); }
+      if (!lees(KOPPELING) || onderweg) { toost('', 0); return ''; }
+      const gehad = { ...(alles ? {} : k.bestanden) }, vers = {}, w = huidige();
+      const stap = (f) => bestanden.find((g) => g !== f && g.name.toLowerCase() === f.name.toLowerCase().replace(/\.gpx$/, '-wpts.gpx')), samen = new Set(bestanden.map(stap));
+      for (const f of bestanden) {
+        if (samen.has(f)) { gehad[f.name] = { sha: nieuw.find((b) => b.naam === f.name).sha, codes: [] }; continue; }
+        toost('Je caches worden gelezen…', 0);
+        await wachtEven();
+        let codes;
+        try { codes = await verwerk(f, `"${f.name}"`, stap(f), true); } catch (e) { noteer(`FOUT bij lezen uit de repo: ${e.message}`); }
+        if (codes) { vers[f.name] = codes; gedaan++; } else mis.push(f.name);
+      }
+      const verdwenen = K.verdwenen(k.bestanden || {}, vers);
+      if (verdwenen.size) {
+        const blijft = (c) => !verdwenen.has(c.code) || c.zelf;
+        staat.caches = staat.caches.filter(blijft); staat.apart = staat.apart.filter(blijft);
+        for (const code of verdwenen) delete staat.nakijken[code];
+      }
+      for (const n of weg) delete gehad[n];
+      for (const [n, codes] of Object.entries(vers)) gehad[n] = { sha: nieuw.find((b) => b.naam === n).sha, codes };
+      zoek({ inBeeld: false, vorige: w?.via ? w : null });
+      zet({ bestanden: gehad });
+      noteer(`Uit de repo: ${gedaan} bestanden, ${verdwenen.size} caches verdwenen, ${staat.caches.length} plekken`);
+      if (mis.length) fout = `Deze bestanden uit je repo kon Schatpad niet lezen: ${mis.join(', ')}.`;
+      else if (!laatsteFout) toost(`Je caches zijn bijgewerkt: ${tel(staat.caches.length, 'plek', 'plekken') || 'geen plekken'} op de kaart.`, 6000);
+    } else if (!vanzelf) toost('Je caches zijn al bij.', 5000);
+    zet({ kop: mis.length ? '' : kop, op, gekeken: Date.now(), fout: '', sleutelOp: false });
+  } catch (e) {
+    const net = e.soort === 'net';
+    fout = e.soort ? e.message : 'Er ging iets mis bij het ophalen. Maak onderaan een debugrapport.';
+    noteer(`Ophalen uit de repo mislukt: ${e.soort || e.message}`);
+    zet(net ? {} : { gekeken: Date.now(), fout, sleutelOp: e.soort === 'sleutel' });
+    toost('', 0);
+    if (net && vanzelf) fout = '';
+  } finally { haaltOp = false; }
+  toonKoppeling(fout);
+  if (fout) toost(fout, 12000);
+  return fout;
+}
+
+/** Bij het openen: hoogstens om de zes uur kijken, en zeggen als er al lang niets nieuws kwam. */
+async function kijkVanzelf() {
+  const k = lees(KOPPELING);
+  if (!k?.repo || document.hidden || Date.now() - (k.gekeken || 0) < 6 * 3600e3) return;
+  if (await werkBij({ vanzelf: true })) return;
+  const nu = lees(KOPPELING);
+  if (nu?.op && K.hoeVers(nu.op).oud) toost(K.hoeVers(nu.op).tekst, 12000);
+}
+
+function toonKoppeling(fout) {
+  const k = lees(KOPPELING), aan = !!k?.repo;
+  $('koppelkop').textContent = aan ? 'Gekoppeld met je GitHub-repo' : 'Vanzelf bijwerken uit je eigen GitHub-repo';
+  $('koppelform').hidden = aan && !k.sleutelOp;
+  if (aan && k.sleutelOp) $('kopprepo').value = k.repo;
+  $('koppelstand').hidden = !aan;
+  if (!aan) return;
+  const slecht = fout || k.fout;
+  $('koppeltekst').className = slecht ? 'fout' : '';
+  $('koppeltekst').textContent = haaltOp ? 'Schatpad haalt je caches op…' : [slecht, k.op && K.hoeVers(k.op).tekst, `Schatpad kijkt vanzelf in ${k.repo} als je de app opent.`].filter(Boolean).join(' ');
+  $('koppelnu').disabled = haaltOp;
+}
+
+function knoppenKoppeling() {
+  $('koppelform').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const repo = K.leesRepo($('kopprepo').value), sleutel = $('koppsleutel').value.trim();
+    if (!repo) { $('koppelfout').textContent = 'Vul de repo in als naam/repo.'; return; }
+    $('koppelfout').textContent = '';
+    const eerder = lees(KOPPELING);
+    schrijf(KOPPELING, { ...(eerder?.repo === repo ? eerder : {}), repo, sleutel });
+    const fout = await werkBij();
+    if (fout && !lees(KOPPELING)?.kop && !lees(KOPPELING)?.bestanden) { // nog niets gelukt: je kunt je invoer verbeteren
+      localStorage.removeItem(KOPPELING);
+      toonKoppeling();
+      $('koppelfout').textContent = fout;
+      return;
+    }
+    $('koppsleutel').value = '';
+    if (!fout) $('cachevak').close();
+  });
+  $('koppelnu').addEventListener('click', () => werkBij({ alles: true }));
+  $('koppelweg').addEventListener('click', () => {
+    const k = lees(KOPPELING);
+    localStorage.removeItem(KOPPELING);
+    toonKoppeling();
+    $('kopprepo').value = k.repo;
+    toost('Ontkoppeld. Je caches blijven op de kaart.', 8000, () => { schrijf(KOPPELING, k); toonKoppeling(); });
+  });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) kijkVanzelf(); });
+  toonKoppeling();
 }
 
 // ---------- Locatie ----------
@@ -1861,6 +2015,7 @@ async function toonRapport() {
   const verslag = await maakRapport([
     `Caches op de kaart: ${staat.caches.length}, in het logboek: ${Object.keys(staat.log).length}`,
     `Opslag: ${Math.round(JSON.stringify(staat).length / 1024)} kB`,
+    `Eigen repo: ${lees(KOPPELING)?.repo ? 'gekoppeld' : 'nee'}, databank: ${leesfout ? 'niet te lezen' : databank ? 'ja' : 'nee'}`,
     `Laatste import: ${staat.import || 'geen'}`,
   ]);
   const vak = el('textarea', { id: 'rapporttekst', readOnly: true, value: verslag, rows: 14, ariaLabel: 'Inhoud van het debugrapport' });
@@ -1931,8 +2086,9 @@ async function start() {
   $('bestand').addEventListener('click', (e) => { e.target.value = ''; }); // zo kun je hetzelfde bestand opnieuw kiezen
   $('wis').addEventListener('click', () => { const { caches, apart, nakijken, geweigerd, overgeslagen } = staat, w = lijst[gekozen];
     staat.caches = []; staat.apart = []; staat.nakijken = {}; staat.geweigerd = {}; staat.overgeslagen = ''; noteer('Caches gewist'); zoek({ inBeeld: false, vorige: w });
-    toost('Je caches zijn gewist. Je logboek en oplossingen blijven.', 8000, () => { Object.assign(staat, { caches, apart, nakijken, geweigerd, overgeslagen }); zoek({ inBeeld: false, vorige: w }); });
+    toost(`Je caches zijn gewist. Je logboek en oplossingen blijven.${lees(KOPPELING)?.repo ? ' Nieuwe bestanden uit je repo komen er wel weer bij, tot je ontkoppelt.' : ''}`, 8000, () => { Object.assign(staat, { caches, apart, nakijken, geweigerd, overgeslagen }); zoek({ inBeeld: false, vorige: w }); });
   });
+  knoppenKoppeling();
   $('naarnakijken').addEventListener('click', () => { $('nakijkvak').open = true; $('nakijkvak').scrollIntoView({ block: 'start' }); $('nakijkkop').focus(); });
   $('terugnaar').addEventListener('click', naarEigen);
   for (const [id, naam] of [['fmoeilijk', 'moeilijk'], ['fterrein', 'terrein'], ['fgroot', 'groot']]) {
@@ -1991,6 +2147,7 @@ async function start() {
       aanloop = { ...plek, wegen: S.wegenVanaf(straten, net, plek.punt) };
     } catch { /* dan zonder de weg erheen */ }
   }
+  if (leesfout) toost(TEWEINIG(), 0);
   if (nietOplosbaar) toost(`${nietOplosbaar === 1 ? 'Eén Mystery is' : `${nietOplosbaar} Mystery's zijn`} van de kaart gehaald: die los je niet ter plaatse op.`, 12000);
   const keuze = lees(KEUZE);
   let vorige = keuze?.code ? await vindCode(keuze.code).catch(() => null) : null;
@@ -2013,6 +2170,7 @@ async function start() {
   addEventListener('hashchange', openLink);
   if (alsApp) await ontvangGedeeld();
   if (magLocatie && !onderweg && !bezig) naarOmgeving();
+  kijkVanzelf();
 }
 
 const OVERZICHT = [4.7, 50.8]; // waar de kaart opent zolang Schatpad niet weet waar je bent

@@ -107,6 +107,26 @@
       <label class="knop" for="bestand"><span id="bestandtekst">Cachebestand kiezen</span><input type="file" id="bestand" multiple></label>
       <button type="button" id="wis" hidden>Caches wissen</button>
     </div>
+    <details id="koppelvak">
+      <summary id="koppelkop">Vanzelf bijwerken uit je eigen GitHub-repo</summary>
+      <form id="koppelform">
+        <p>Zet je cachebestanden in de map <b>caches</b> van een private repo. Schatpad haalt ze op als je de app opent.</p>
+        <label for="kopprepo">Repo<input type="text" id="kopprepo" placeholder="naam/repo" autocomplete="off" autocapitalize="off" spellcheck="false" required></label>
+        <ol class="genummerd">
+          <li>Open <a href="https://github.com/settings/personal-access-tokens/new?name=Schatpad&amp;description=Leest%20je%20cachebestanden&amp;expires_in=366&amp;contents=read" target="_blank" rel="noopener noreferrer">een nieuwe GitHub-sleutel</a>. Naam, duur en leesrecht zijn al ingevuld.</li>
+          <li>Kies bij <b>Repository access</b> voor <b>Only select repositories</b> en duid alleen die repo aan.</li>
+          <li>Tik op <b>Generate token</b>, kopieer de sleutel en plak ze hier.</li>
+        </ol>
+        <label for="koppsleutel">Sleutel<input type="password" id="koppsleutel" placeholder="github_pat_…" autocomplete="off" required></label>
+        <p class="zacht">De sleutel blijft op dit toestel en gaat alleen naar GitHub.</p>
+        <p class="fout" id="koppelfout" role="alert"></p>
+        <button type="submit" id="koppel">Koppelen</button>
+      </form>
+      <div id="koppelstand" hidden>
+        <p id="koppeltekst" role="status"></p>
+        <div class="rij"><button type="button" id="koppelnu">Nu bijwerken</button><button type="button" id="koppelweg">Ontkoppelen</button></div>
+      </div>
+    </details>
     <details id="uitlegexport">
       <summary>Zo haal je je caches uit c:geo</summary>
       <ol class="genummerd">

@@ -10,7 +10,7 @@ Schatpad stelt wandelingen voor over bewegwijzerde wandelknooppunten, met onderw
 
 ## Je bestand blijft bij jou
 
-Schatpad leest je bestand in je browser. Het gaat naar geen enkele server, en er staan geen geocaches in deze repo. Ook je logboek staat alleen in je browser.
+Schatpad leest je bestand in je browser. Het gaat naar geen enkele server, en er staan geen geocaches in deze repo. Ook je logboek staat alleen in je browser. Je kunt Schatpad ook koppelen met een eigen private GitHub-repo: het haalt dan de bestanden uit de map `caches` op als je de app opent. De sleutel daarvoor blijft in je browser en gaat alleen naar GitHub.
 
 Werkt er iets niet? Onderaan maak je een debugrapport. Je ziet eerst wat erin staat en verstuurt het zelf als openbare melding op GitHub. Je locatie en je caches staan er niet in.
 

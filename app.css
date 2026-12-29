@@ -67,7 +67,7 @@ button, .knop { cursor: pointer; font-weight: 700; display: inline-flex; align-i
 
 #cachevak .knop { background: var(--cache); border-color: var(--cache); color: var(--op-cache); }
 #margevak { display: grid; gap: 6px; margin-top: 14px; }
-#cachestand.fout { color: var(--route); font-weight: 700; }
+#cachestand.fout, #koppelfout, #koppeltekst.fout { color: var(--route); font-weight: 700; }
 
 ol { list-style: none; margin: 0; padding: 0; }
 :is(#lijst, #belevingen) > li { border-top: 1px solid var(--lijn); }
@@ -143,7 +143,7 @@ a.knop.vol { background: var(--inkt); color: var(--papier); }
 .oplosvorm { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--lijn); gap: 8px; justify-items: start; }
 .oplosvorm label { font-weight: 700; }
 .oplosvorm p { margin: 0; }
-input[type=text] { font: inherit; width: 100%; min-height: 44px; border: 2px solid var(--inkt); border-radius: 6px; background: var(--papier); color: var(--inkt); padding: 6px 12px; }
+input[type=text], input[type=password] { font: inherit; width: 100%; min-height: 44px; border: 2px solid var(--inkt); border-radius: 6px; background: var(--papier); color: var(--inkt); padding: 6px 12px; }
 .schatten p { margin: 0; font-size: 14px; color: var(--zacht); }
 summary { min-height: 32px; cursor: pointer; font-size: 14px; display: list-item; padding-top: 6px; }
 
@@ -263,3 +263,4 @@ body.onderweg #toost { bottom: auto; top: max(12px, env(safe-area-inset-top, 0px
 .overroute summary small { display: block; overflow: hidden; text-overflow: ellipsis; font-size: 14px; font-weight: 400; color: var(--zacht); }
 .allecaches { min-height: 44px; }
 #welbordjes, #overpaden { margin-bottom: 12px; }
+#koppelvak, #nakijkvak { scroll-margin-top: 72px; }
