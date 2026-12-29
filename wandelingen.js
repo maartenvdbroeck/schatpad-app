@@ -757,7 +757,8 @@ export function metHoogtes(net, data) {
 const KLIM = 2; // kleinere hobbels tellen niet mee als stijgen of dalen
 // Buiten Vlaanderen meet het hoogtemodel ook daken en boomtoppen. Daar telt pas een klim van 8 m, en zegt een verschil van minder
 // dan 25 m niets. Zo kwam het stijgen op dezelfde wandelingen in heuvels het dichtst bij dat van het Vlaamse model.
-const RUW = { klim: 8, vlak: 25 };
+// In een stad, met weinig natuur langs de weg, is dat 40 m: zo hoog kunnen daken en een helling samen lijken.
+const RUW = { klim: 8, vlak: 25, stad: 40 };
 
 /** Hoeveel je langs een lijn van [afstand, hoogte] stijgt en daalt. */
 export function klimmen(lijn, drempel = KLIM) {
@@ -786,7 +787,8 @@ export function profiel(net, w) {
     langs += lengte;
   }
   const hs = lijn.map((p) => p[1]), laagst = Math.min(...hs), hoogst = Math.max(...hs), drempel = ruw ? RUW.klim : KLIM;
-  if (ruw && hoogst - laagst < RUW.vlak) return null;
+  const deel = (veld) => w.trajecten.reduce((s, n) => s + (net.trajecten[n][veld] || 0) * net.trajecten[n].lengte, 0) / (langs || 1);
+  if (ruw && hoogst - laagst < (deel('natuur') < 25 && deel('onverhard') < 25 ? RUW.stad : RUW.vlak)) return null;
   return { lijn, ...klimmen(lijn, drempel), drempel, laagst, hoogst };
 }
 

@@ -262,3 +262,4 @@ body.onderweg #toost { bottom: auto; top: max(12px, env(safe-area-inset-top, 0px
 .detail .tram { margin: 8px 0 4px; }
 .overroute summary small { display: block; overflow: hidden; text-overflow: ellipsis; font-size: 14px; font-weight: 400; color: var(--zacht); }
 .allecaches { min-height: 44px; }
+#welbordjes, #overpaden { margin-bottom: 12px; }

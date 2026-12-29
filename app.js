@@ -236,13 +236,23 @@ async function zoekHier() {
 }
 
 const VERST = 5000; // zo ver zoeken we rond een gekozen knooppunt
+/** De dichtste knoop met bordjes waar je op je afstand een wandeling vindt, of null. */
+function metBordjes(punt) {
+  const [min, max] = staat.km.split('-').map((k) => k * 1000), { knoop, meter } = S.dichtsteKnoop(net, punt);
+  return knoop >= 0 && meter <= 3000 && (staat.soort === 'ab' || [1000, 2500, VERST].some((straal) => S.rondjes(net, knoop, min, max, straal).length)) ? knoop : null;
+}
+let welBordjes = {}; // onthouden, want de lijst wordt vaak opnieuw getekend
+/** Begin je op gewone paden, dan kunnen er intussen toch bordjes zijn, bijvoorbeeld omdat je land erbij kwam. */
+function bordjesBijStart() {
+  if (staat.soort !== 'rondje' || staat.van === null || !net.knopen[staat.van].straat) return null;
+  const sleutel = `${staat.van} ${staat.km} ${net.trajecten.length}`;
+  if (welBordjes.sleutel !== sleutel) welBordjes = { sleutel, knoop: metBordjes(net.knopen[staat.van].punt) };
+  return welBordjes.knoop;
+}
 /** De beste startknoop bij een punt. Zonder bewegwijzerde routes in de buurt maakt Schatpad een netwerk van paden en rustige straten. */
 async function startBij(punt) {
   await laad(rondom(punt, Math.max(bereikVan(), VERST)));
-  const [min, max] = staat.km.split('-').map((k) => k * 1000);
-  const { knoop, meter } = S.dichtsteKnoop(net, punt, (k) => !k.straat);
-  if (knoop >= 0 && meter <= 3000 && (staat.soort === 'ab' || [1000, 2500, VERST].some((straal) => S.rondjes(net, knoop, min, max, straal).length))) return knoop;
-  return maakPaden(punt);
+  return metBordjes(punt) ?? maakPaden(punt);
 }
 const padVakken = new Set();
 async function maakPaden(punt, ruim = false) {
@@ -825,6 +835,7 @@ function toonLijst() {
   $('terugnaar').hidden = !staat.terugNaar;
   $('nogstart').hidden = staat.van !== null;
   $('overpaden').hidden = !(staat.van !== null && !lijst.length && staat.soort === 'rondje');
+  $('welbordjes').hidden = bordjesBijStart() === null;
   const gedaan = new Map(staat.wandelingen.filter((b) => b.gedaan.length).map((b) => [sleutelVan(b.code), b]));
   $('lijst').replaceChildren(...lijst.slice(0, getoond).map((w, i) => {
     const hoogte = S.profiel(net, w);
@@ -1899,6 +1910,7 @@ async function start() {
   tekenKaart(thuis || OVERZICHT, thuis ? 13 : 7);
   cacheKnop();
   $('zoekhier').addEventListener('click', zoekHier);
+  $('welbordjes').addEventListener('click', () => { const i = bordjesBijStart(); if (i !== null) zetPunt('van', i); });
   $('overpaden').addEventListener('click', async () => {
     const i = await maakPaden(net.knopen[staat.van].punt).catch(() => undefined);
     if (i === undefined) toost('De paden konden niet geladen worden. Kijk of je internet hebt.', 8000); else if (i === null) toost('Ook over gewone paden vindt Schatpad hier niets.', 8000); else zetPunt('van', i);
