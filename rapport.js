@@ -4,7 +4,7 @@
 // Waar een melding terechtkomt; scripts/maak_openbaar.mjs zet hier de openbare repo.
 export const MELDING = { adres: 'https://github.com/maartenvdbroeck/schatpad-app/issues/new', openbaar: true };
 
-export const VERSIE = '2026-12-29.13'; // verhoog bij elke wijziging aan de app
+export const VERSIE = '2026-12-29.14'; // verhoog bij elke wijziging aan de app
 
 const OPSLAG = 'schatpad-verslag', MAX = 40;
 let sporen = [];

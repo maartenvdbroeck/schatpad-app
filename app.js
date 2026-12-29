@@ -378,7 +378,7 @@ function tekenPlekken() {
     const plaats = opzij.map(([x, y]) => q.add([x, y])).find((k) => bezet.every((b) => b.distanceTo(k) >= 29));
     if (!plaats) { weg++; continue; }
     bezet.push(plaats);
-    if (plaats.distanceTo(q) > 8) L.polyline([kaart.unproject(q), kaart.unproject(plaats)], { pane: 'ik', weight: 2, color: kleur('inkt'), interactive: false }).addTo(lagen.plekken); // naar de echte plek
+    if (plaats.distanceTo(q) > 8) L.polyline([kaart.unproject(q), kaart.unproject(plaats)], { pane: 'routes', weight: 2, color: kleur('inkt'), interactive: false }).addTo(lagen.plekken); // naar de echte plek
     const [een, , meer, pad] = PLEK[soort], [p] = rij, veel = rij.length > 1, naam = veel ? `${rij.length} ${meer}` : een;
     const teken = pad ? el('i') : kijker();
     if (pad) teken.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${pad}"/></svg>`;
