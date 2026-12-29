@@ -19,6 +19,7 @@ NATUUR = {
     "land_use": {"nature_reserve": "natuurgebied", "national_park": "nationaal park", "park": "park", "protected": "natuurgebied", "protected_landscape_seascape": "beschermd landschap",
                  "species_management_area": "natuurgebied", "strict_nature_reserve": "natuurgebied", "wilderness_area": "natuurgebied", "natural_monument": "natuurgebied"},
     "land": {"forest": "bos", "wood": "bos", "peak": "heuveltop", "hill": "heuvel", "dune": "duin", "heath": "heide", "beach": "strand", "wetland": "moeras", "island": "eiland"},
+    "water": {"water": "water", "lake": "meer", "reservoir": "stuwmeer", "oxbow": "oude rivierarm", "pond": "vijver", "cape": "kaap"},
 }
 KLASSE = {"city": 60, "town": 50, "village": 40, "hamlet": 30}
 WIJK = {"macrohood": 25, "neighborhood": 20, "microhood": 15}
@@ -82,15 +83,15 @@ def natuurregels(rijen, plaatsen):
         b = r["bbox"]
         x, y = (b["xmin"] + b["xmax"]) / 2, (b["ymin"] + b["ymax"]) / 2
         km = math.hypot((b["xmax"] - b["xmin"]) * 111 * math.cos(math.radians(y)), (b["ymax"] - b["ymin"]) * 111)
-        if r["class"] not in ("peak", "hill", "dune") and km < 0.5 or km > 150:
+        if r["class"] not in ("peak", "hill", "dune", "cape") and km < 0.5 or km > 150:
             continue
         i, j = int(x * 10), int(y * 10)
         bij = [p for a in (-1, 0, 1) for c in (-1, 0, 1) for p in rooster[i + a, j + c]]
         if not bij:
             continue
         p = min(bij, key=lambda p: ((p[3] - x) * math.cos(math.radians(y))) ** 2 + (p[4] - y) ** 2)
-        gewicht = 18 + min(14, 5 * math.log2(1 + km)) + (8 if r["class"] == "national_park" else 0)
-        zoom = 12 if km > 12 else 13 if km > 5 else 14 if km > 1.5 else 15
+        gewicht = min(40, 18 + min(14, 5 * math.log2(1 + km)) + (8 if km > 15 or r["class"] == "national_park" else 0))  # de Veluwe boven een gehucht, onder een stad
+        zoom = 11 if km > 25 else 12 if km > 12 else 13 if km > 5 else 14 if km > 1.5 else 15
         waar = f"{soorten[r['class']]} bij {p[0]}" + (f", {p[1]}" if p[1] else "")
         yield [r["naam"].split(";")[0].strip(), waar, p[2], round(x, 4), round(y, 4), round(gewicht), zoom]
 

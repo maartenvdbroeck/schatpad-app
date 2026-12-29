@@ -35,6 +35,7 @@ function scheelt(woord, naam) {
 }
 // 'het zwin' is ook de hele naam van 'Natuurreservaat Het Zwin'
 const AANLOOP = new Set('natuurreservaat natuurgebied natuurpark domein domeinbos domaine provinciaal nationaal park parc foret naturschutzgebied'.split(' '));
+const LIDWOORD = new Set(['de', 'den', 'het', 'la', 'le', 'les']);
 const kmTussen = (a, b) => Math.hypot((a[0] - b[0]) * 111 * Math.cos(a[1] * Math.PI / 180), (a[1] - b[1]) * 111);
 
 /** De beste plaatsen voor een vraag. Elk getypt woord moet in de naam staan, of een later woord in de gemeente of provincie. `midden`: wat dicht bij de kaart ligt, komt hoger. */
@@ -42,6 +43,7 @@ export function rangschik(rij, vraag, midden = null, meest = 8, past = gelijk) {
   const v = woorden(vraag), uit = [];
   if (!v.length) return uit;
   for (const [naam, waar, land, x, y, gewicht, zoom = gewicht >= 50 ? 13 : 14] of rij) {
+    if (past === bijna && midden && kmTussen(midden, [x, y]) > 500) continue; // een tikfout bedoelt zelden een verre plaats
     const n = woorden(naam), rond = woorden(waar);
     let j = 0, inNaam = 0, goed = true;
     for (const w of v) {
@@ -50,7 +52,7 @@ export function rangschik(rij, vraag, midden = null, meest = 8, past = gelijk) {
     }
     if (!goed) continue;
     let van = 0;
-    while (van < n.length - 1 && AANLOOP.has(n[van]) && n[van] !== v[0]) van++;
+    while (van < n.length - 1 && (AANLOOP.has(n[van]) || LIDWOORD.has(n[van])) && n[van] !== v[0]) van++;
     const kern = n.slice(van), heel = kern.length === v.length && kern.every((k, i) => k === v[i] || KORT[v[i]]?.includes(k)), begin = past(v[0], kern[0]);
     uit.push({ naam, waar, land, punt: [x, y], gewicht, zoom, score: gewicht + (heel ? 28 : begin ? 15 : 0) + (midden ? -30 * Math.log10(1 + kmTussen(midden, [x, y]) / 10) : 0) });
   }

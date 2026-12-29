@@ -29,4 +29,10 @@ test('zonder accenten, met afkorting en met de gemeente erbij', () => {
 test('vangt één tikfout op als er niets anders is', () => {
   for (const t of ['koksijdde', 'koksjide', 'koksyde', 'koksijd']) assert.equal(namen(t)[0], 'Koksijde', t);
   assert.deepEqual(namen('kokxxde'), []);
+  assert.deepEqual(namen('koksyde', [-95, 43]), []);
+});
+
+test('een aanloop of lidwoord telt niet mee voor de hele naam', () => {
+  const rij = [['Westhoek', 'Lokeren', 'BE', 4, 51.1, 30], ['Natuurreservaat De Westhoek', 'natuurgebied bij De Panne', 'BE', 2.57, 51.08, 28, 14]];
+  assert.equal(rangschik(rij, 'westhoek', [2.63, 51.1])[0].naam, 'Natuurreservaat De Westhoek');
 });
