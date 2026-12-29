@@ -1272,7 +1272,7 @@ function toonCache(c) {
   if (c.soort === 'challenge') delen.push(el('p', { textContent: 'Het doosje ligt op dit punt. In Schatpad log je het meteen; de voorwaarde hieronder geldt alleen op Geocaching.com.' }));
   if (c.soort === 'uitzicht') delen.push(el('p', { textContent: 'Hier ligt geen doosje: het is een plek om te bekijken.' }));
   const opdracht = c.soort === 'multi' || c.soort === 'mystery';
-  if (opdracht) delen.push(el('p', { textContent: c.opgelost ? 'Dit punt is de plek die jij gevonden hebt.' : c.soort === 'multi' ? 'Je begint op dit punt. Met de uitleg hieronder vind je de plek van het doosje.' : 'Het doosje ligt niet op dit punt. Los eerst de opdracht hieronder op.' }));
+  if (opdracht) delen.push(el('p', { textContent: c.opgelost ? 'Dit punt is de plek die jij gevonden hebt.' : c.soort === 'multi' ? 'Je begint op dit punt. Met de uitleg hieronder vind je de plek van het doosje.' : c.terPlaatse ? 'Het doosje ligt niet op dit punt. Met de aanwijzingen ter plaatse vind je het.' : 'Het doosje ligt niet op dit punt. Los eerst de opdracht hieronder op.' }));
   const rij = el('div', { className: 'rij' });
   if (c.soort !== 'uitzicht') rij.append(logKnop(c));
   const film = [c.uitleg, ...(c.stappen || []).map((s) => s.uitleg)].flatMap((u) => u || []).find((d) => Array.isArray(d) && /^https?:\/\/([\w-]+\.)?(youtu\.be|youtube\.com|vimeo\.com)\//.test(d[1]));
@@ -1939,7 +1939,7 @@ async function start() {
       aanloop = { ...plek, wegen: S.wegenVanaf(straten, net, plek.punt) };
     } catch { /* dan zonder de weg erheen */ }
   }
-  if (nietOplosbaar) toost(`${nietOplosbaar === 1 ? 'Eén Mystery is' : `${nietOplosbaar} Mystery's zijn`} van de kaart gehaald: die vragen een puzzel of voorkennis.`, 12000);
+  if (nietOplosbaar) toost(`${nietOplosbaar === 1 ? 'Eén Mystery is' : `${nietOplosbaar} Mystery's zijn`} van de kaart gehaald: die los je niet ter plaatse op.`, 12000);
   const keuze = lees(KEUZE);
   let vorige = keuze?.code ? await vindCode(keuze.code).catch(() => null) : null;
   const eind = vorige && [vorige.knopen[0], vorige.knopen.at(-1)], vast = vorige && net.knopen[eind[0]].vast;

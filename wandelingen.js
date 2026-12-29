@@ -1041,11 +1041,27 @@ const isKort = (c, stappen) => {
 const isBonus = (naam, kenmerken, tekst) => kenmerken.includes('bonus cache') || /\bbonus\b|adventure lab|labcache/i.test(naam)
   || /waarden? nodig uit|waarde[ns] .{0,20}uit de .{0,20}caches|for the final offensive|eindoffensief/i.test(tekst);
 
+const VRAAG = /hoeveel|\btel (het|de|alle)\b|\bnoteer\b|\bneem (het|de)\b|welke?( \w+)? (nummer|getal|jaar|jaartal|letter|cijfer|datum|woord|naam|kleur)|how many|\bcount\b|(what|which)( is the)? (number|year|date|letter|word|name|colou?r)|combien|compte[rz]|quel(le)?s? (est |sont )?(le |la |l')?(num[ée]ro|nombre|ann[ée]e|date|lettre|chiffre|mot|nom|couleur)|wie ?viele?|welche[srn]? (zahl|nummer|jahr|buchstabe)/i;
+const DING = /\b(info)?bord(en|je|jes)?\b|\bpa(al|len|altje)\b|verlichting|gedenk|plaquette|plakkaat|standbeeld|monument|\bkerk|kapel|\bbank(en|je|jes)?\b|\btrap|grafst|ingang|gevel|\bdeur|hekken|raam|ramen|\bbrug|\bsigns?\b|information board|plaque|statue|\bbench|\bsteps\b|\bdoor\b|church|chapel|\bstone|lamp ?post|bridge|panneau|poteau|\bbancs?\b|[ée]glise|marches|\bporte\b|\bpont\b|schild|tafel|denkmal|laterne|kirche|treppe|br[üu]cke/i;
+const TER_PLAATSE = /ter plaatse|ter plekke|\bon[- ]site\b|on location|\bat the location\b|sur place|vor ort/i;
+const THUIS = /thuis op te lossen|(op|via) (het )?internet|\bwww\b.{0,60}op te zoeken|solve[ds]? (it |this )?(at|from) home|[àa] la maison|zu ?hause/i;
 /**
- * Mag een Mystery op de kaart? Alleen als je hem al oploste, of als een filmpje in de uitleg iedereen er gewoon naartoe
- * brengt. Aan een bestand is niet te zien of een raadsel voorkennis vraagt, zoals wie de eigenaar is; bij twijfel valt hij weg.
+ * Los je een Mystery ter plaatse op? Dan staat er een plek met letters of een som in ("N 51° 08.(A+B)") en vraagt een stap of
+ * een zin naar iets wat je daar ziet, zoals een nummer op een paal. Raadsels voor thuis of met gegevens van internet niet.
  */
-export const oplosbaar = (c) => c.soort !== 'mystery' || !!c.opgelost
+function losJeTerPlaatseOp({ moeilijkheid, uitleg }, stappen) {
+  const plat = (s) => s.replace(/<(br|\/p|\/div|\/li)[^>]*>/gi, '\n').replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').replace(/&deg;/g, '°');
+  const tekst = plat(uitleg), stap = stappen.filter((s) => s.soort !== 'parking').map((s) => plat(s.uitleg)), alles = [tekst, ...stap].join('\n');
+  const som = [...alles.matchAll(/\b[NSZ]\s*\d{1,2}(?=[\s°.])([\s\S]{1,140}?)\b[EOW]\s*\d{1,3}/g)].some((m) => /[(A-Z]/.test(m[1]));
+  if (!som || !(Number(moeilijkheid) <= 4) || THUIS.test(alles)) return false;
+  return stap.some((s) => VRAAG.test(s) && (DING.test(s) || TER_PLAATSE.test(s))) || tekst.split(/[.?!\n]\s/).some((z) => VRAAG.test(z) && (DING.test(z) || TER_PLAATSE.test(z)));
+}
+
+/**
+ * Mag een Mystery op de kaart? Als je hem al oploste, als je hem met aanwijzingen ter plaatse oplost, of als een filmpje in de
+ * uitleg iedereen er gewoon naartoe brengt. Vraagt een raadsel misschien voorkennis, zoals wie de eigenaar is, dan valt het weg.
+ */
+export const oplosbaar = (c) => c.soort !== 'mystery' || !!c.opgelost || !!c.terPlaatse
   || (Number(c.moeilijkheid) > 0 && Number(c.moeilijkheid) <= 2 && /https?:\/\/([\w-]+\.)?(youtu\.be|youtube\.com|vimeo\.com)\//.test(JSON.stringify([c.uitleg, c.stappen])));
 
 /**
@@ -1115,7 +1131,8 @@ export function leesCaches(docs, bekend = () => false) {
       // Heb je de puzzel in c:geo opgelost, dan is dit punt al de echte plek.
       if (/multi|mystery/.test(c.soort) && alle(w, 'LatBeforeCorrect').length) c.opgelost = true;
       Object.assign(c, { uitleg, stappen: eigen });
-      if (!oplosbaar(c) && !bekend(code)) { laatWeg('Mystery die een puzzel of voorkennis vraagt'); continue; }
+      if (c.soort === 'mystery' && losJeTerPlaatseOp(c, eigen)) c.terPlaatse = true;
+      if (!oplosbaar(c) && !bekend(code)) { laatWeg('Mystery die je niet ter plaatse oplost'); continue; }
     }
     caches.push(c);
   }

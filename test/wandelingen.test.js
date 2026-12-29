@@ -89,7 +89,7 @@ test('c:geo-bestand: gewone caches, en andere soorten met hun uitleg', () => {
   ].join('')));
   assert.equal(totaal, 14);
   assert.deepEqual(Object.fromEntries(caches.map((c) => [c.code, c.soort])), { GC1: 'doosje', KORT: 'multi', FILM: 'mystery', OPGELOST: 'mystery', EIS: 'challenge', ZICHT: 'uitzicht' });
-  assert.deepEqual(weg, { 'niet actief': 1, 'lange of moeilijke Multi': 1, 'zonder uitleg in het bestand': 1, bonus: 1, 'Mystery die een puzzel of voorkennis vraagt': 2, Earthcache: 1, Letterbox: 1 });
+  assert.deepEqual(weg, { 'niet actief': 1, 'lange of moeilijke Multi': 1, 'zonder uitleg in het bestand': 1, bonus: 1, 'Mystery die je niet ter plaatse oplost': 2, Earthcache: 1, Letterbox: 1 });
   assert.deepEqual(caches.filter(S.isDoosje).map((c) => c.code), ['GC1', 'OPGELOST', 'EIS']);
   assert.deepEqual(caches[1].stappen.map((x) => [x.soort, x.punt, x.uitleg]), [['stap', [2.6455, 51.1125], 'Zoek het getal'], ['einde', null, 'Zoek het getal']]);
 });
@@ -436,4 +436,17 @@ test('rondjes blijven snel waar heel veel paden samenkomen', () => {
   for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) { if (x) weg(y * n + x, y * n + x - 1); if (y) weg(y * n + x, (y - 1) * n + x); }
   const begin = Date.now(), r = S.rondjes(net, 100, 3000, 5000);
   assert.ok(r.length > 20 && Date.now() - begin < 3000);
+});
+
+test('een Mystery mag als je hem ter plaatse oplost, niet als hij voorkennis of een puzzel thuis vraagt', () => {
+  const mag = (uitleg, { d = 2, stap = '' } = {}) => lees(gpx(`<wpt lat="51.1" lon="2.6"><name>GCX1</name><type>Geocache|Unknown Cache</type><groundspeak:cache xmlns:groundspeak="g" available="True" archived="False"><groundspeak:name>Proef</groundspeak:name><groundspeak:type>Unknown Cache</groundspeak:type><groundspeak:difficulty>${d}</groundspeak:difficulty><groundspeak:terrain>1.5</groundspeak:terrain><groundspeak:long_description>${uitleg}</groundspeak:long_description></groundspeak:cache></wpt>${
+    stap && `<wpt lat="0" lon="0"><name>S1</name><cmt>${stap}</cmt><desc>Stap</desc><type>Waypoint|Virtual Stage</type><gsak:wptExtension xmlns:gsak="s"><gsak:Parent>GCX1</gsak:Parent></gsak:wptExtension></wpt>`}`)).caches.length === 1;
+  assert.ok(mag('Hoeveel treden heeft de trap? Dat is A. Doosje: N 51° 06.(A+100) E 002° 39.456'));
+  assert.ok(mag('Look around. How many stones are on the monument? Go to N51 06.1AB E002 39.45C'));
+  assert.ok(mag('Doosje op N51 06.(A+100) E002 39.456', { d: 3.5, stap: 'Links staat een paal. Welk nummer staat erop?' }));
+  assert.ok(!mag('Wie is de eigenaar? Vul je antwoord in de checker in.'));
+  assert.ok(!mag('N51 06.(A+100) E002 39.456. A is het jaar waarin de schrijver geboren werd.'));
+  assert.ok(!mag('Hoeveel treden heeft de trap? Je vindt het op internet. N51 06.(A+100) E002 39.456'));
+  assert.ok(!mag('Hoeveel treden heeft de trap? Meld het in de checker.'));
+  assert.ok(!mag('Hoeveel treden heeft de trap? N51 06.(A+100) E002 39.456', { d: 5 }));
 });
