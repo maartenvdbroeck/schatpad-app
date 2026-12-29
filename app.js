@@ -1,4 +1,5 @@
 import * as S from './wandelingen.js';
+import * as T from './tegels.js';
 import { noteer, maakRapport, meldLink, MELDING } from './rapport.js';
 
 const $ = (id) => document.getElementById(id);
@@ -23,6 +24,8 @@ function bewaard() {
 let cachesBewaard = null, uitlegBewaard = lees(OPSLAG)?.overgeslagen; // die uitleg hoort bij de bewaarde caches
 function bewaar() {
   const { caches, apart, ...rest } = staat;
+  for (const id of ['van', 'naar']) rest[id] = net && Number.isInteger(staat[id]) ? net.knopen[staat[id]].punt : start0[id]; // nummers gelden maar zolang de app open is
+  rest.op = Date.now();
   const goed = schrijf(OPSLAG, rest);
   if (cachesBewaard === caches) return goed;
   if (schrijf(`${OPSLAG}-caches`, [...caches, ...apart])) { cachesBewaard = caches; uitlegBewaard = rest.overgeslagen; return goed; }
@@ -37,7 +40,9 @@ function bewaar() {
   return false;
 }
 const KEUZE = 'schatpad-wandeling';
+const start0 = { van: null, naar: null, op: 0 }; // zoals je de app de vorige keer achterliet
 const staat = { soort: 'rondje', km: '3-5', van: null, naar: null, marge: 100, volgorde: 'caches', log: {}, oplossingen: {}, verborgen: {}, wandelingen: [], filter: {}, ...bewaard(), apart: [] };
+for (const id of ['van', 'naar', 'op']) { start0[id] = staat[id] ?? null; if (id !== 'op') staat[id] = null; }
 for (const c of staat.caches) if (c.begin) staat.oplossingen[c.code] ??= c.punt; // uit oudere versies
 const nietOplosbaar = staat.caches.filter((c) => !S.oplosbaar(c)).length; // bewaard door een versie met een ruimere regel
 if (nietOplosbaar) staat.caches = staat.caches.filter(S.oplosbaar);
@@ -65,7 +70,8 @@ const haal = async (pad) => {
 };
 
 let belevingen = [], beleef = null;
-let net, kaart, regio, tramhaltes = [], haltes = [], lijst = [], gekozen = -1, getoond = 6, buitenBereik = null;
+const net = S.leegNetwerk();
+let kaart, haltes = [], lijst = [], gekozen = -1, getoond = 6, buitenBereik = null;
 let straten = null, aanloop = null; // aanloop: de wegen vanaf je eigen plek, alleen zolang de app open is
 
 const kleur = (naam) => getComputedStyle(proef(naam)).color;
@@ -77,69 +83,80 @@ function proef(naam) {
 
 // ---------- Kaart ----------
 
-const lagen = {};
-function tekenKaart(data) {
-  regio = data.regio;
-  const [w, z, o, n] = regio;
-  kaart = L.map('kaart', { preferCanvas: true, zoomControl: false, minZoom: 11, maxZoom: 18, maxBounds: [[z - 0.05, w - 0.08], [n + 0.05, o + 0.08]] });
+const lagen = {}, plaatsen = new Map();
+const NAAM = { city: [0, 6], town: [1, 9], suburb: [3, 13], village: [2, 12], hamlet: [4, 14] }; // rang, en vanaf welk zoomniveau
+let kleuren = new Map();
+const Grond = L.GridLayer.extend({
+  createTile({ x, y, z }, klaar) {
+    const dicht = Math.min(3, devicePixelRatio || 1), diep = Math.max(0, z - T.DIEPST), n = 2 ** diep, zt = z - diep, tx = Math.floor(x / n), ty = Math.floor(y / n);
+    const doek = el('canvas', { width: 256 * dicht, height: 256 * dicht }), ctx = doek.getContext('2d');
+    T.haalTegel(zt, tx, ty).then((t) => {
+      ctx.scale(dicht, dicht);
+      T.teken(ctx, t, z, [256 * n, (x - tx * n) * 256, (y - ty * n) * 256], (naam) => { if (!kleuren.has(naam)) kleuren.set(naam, kleur(naam === 'papier' ? naam : `k-${naam}`)); return kleuren.get(naam); });
+      let nieuw = false;
+      for (const p of T.plaatsnamen(t, zt, tx, ty)) { const s = `${p.naam} ${p.punt.map((g) => g.toFixed(2))}`; if (!plaatsen.has(s)) { plaatsen.set(s, p); nieuw = true; } }
+      if (nieuw) straks(tekenPlaatsen);
+      klaar(null, doek);
+    }).catch((e) => klaar(e, doek));
+    return doek;
+  },
+});
+/** Doet iets één keer, kort na de laatste vraag erom. */
+const klokken = new Map();
+function straks(doe, ms = 60) { clearTimeout(klokken.get(doe)); klokken.set(doe, setTimeout(doe, ms)); }
+
+function tekenPlaatsen() {
+  lagen.plaatsen.clearLayers();
+  const zoom = kaart.getZoom(), beeld = kaart.getBounds().pad(0.1), bezet = [];
+  const rij = [...plaatsen.values()].filter((p) => zoom >= NAAM[p.soort][1] && beeld.contains([p.punt[1], p.punt[0]])).sort((p, q) => NAAM[p.soort][0] - NAAM[q.soort][0] || p.rang - q.rang);
+  for (const { naam, punt: [x, y], soort } of rij) {
+    const p = kaart.project([y, x], zoom), breed = naam.length * 4.2;
+    if (bezet.some((b) => Math.abs(b.y - p.y) < 20 && Math.abs(b.x - p.x) < b.breed + breed + 6)) continue;
+    bezet.push({ x: p.x, y: p.y, breed });
+    L.marker([y, x], { interactive: false, keyboard: false, icon: L.divIcon({ className: `plaats ${NAAM[soort][0] > 2 ? 'gehucht' : ''}`, iconSize: [0, 0], html: el('span', { textContent: naam }) }) }).addTo(lagen.plaatsen);
+  }
+  toonKeuze();
+}
+/** Het dorp of de stad waar een punt bij hoort, voor zover dat al op de kaart stond. */
+function plaatsBij(punt) {
+  let beste = null;
+  for (const p of plaatsen.values()) { const m = S.afstand(punt, p.punt) / ({ city: 3, town: 2, village: 1.3 }[p.soort] || 1); if (m < (beste?.m ?? 2500)) beste = { m, naam: p.naam }; }
+  return beste?.naam;
+}
+
+function tekenKaart(midden, zoom) {
+  kaart = L.map('kaart', { preferCanvas: true, zoomControl: false, minZoom: 3, maxZoom: 18, maxBounds: [[-85, -Infinity], [85, Infinity]], worldCopyJump: true });
   L.control.zoom({ position: 'topright', zoomInTitle: 'Inzoomen', zoomOutTitle: 'Uitzoomen' }).addTo(kaart);
-  kaart.attributionControl.setPrefix('').addAttribution('© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>, Toerisme Vlaanderen');
-  kaart.setView([51.1155, 2.645], 13);
+  kaart.attributionControl.setPrefix('').addAttribution('<a href="https://openfreemap.org">OpenFreeMap</a> © <a href="https://www.openmaptiles.org/">OpenMapTiles</a>, © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>');
+  kaart.setView([midden[1], midden[0]], zoom);
   kaart.createPane('routes').style.zIndex = 450;
   kaart.createPane('ik').style.zIndex = 620; // boven de knooppunten
   kaart.getPane('ik').style.pointerEvents = 'none';
-  const grond = L.canvas({ padding: 0.3 }), boven = L.canvas({ padding: 0.3, pane: 'routes' });
-  const om = (rij) => S.decodeer(rij).map(([x, y]) => [y, x]);
-  for (const naam of ['water', 'bebouwd', 'groen', 'park', 'zand', 'bos']) {
-    lagen[naam] = L.polygon(data.vlakken[naam].map((p) => p.map(om)), { renderer: grond, stroke: false, fillOpacity: 1, interactive: false }).addTo(kaart);
-  }
-  const dik = { waterloop: 1.5, pad: 1, straat: 2, weg: 3.5, tram: 1.5 };
-  for (const [naam, weight] of Object.entries(dik)) {
-    lagen[naam] = L.polyline(data.lijnen[naam].map(om), { renderer: grond, weight, interactive: false, dashArray: naam === 'pad' ? '4 3' : null });
-  }
-  lagen.net = L.polyline(net.trajecten.map((t) => t.lijn.map(([x, y]) => [y, x])), { renderer: boven, pane: 'routes', weight: 2.5, opacity: 0.8, interactive: false }).addTo(kaart);
+  const boven = L.canvas({ padding: 0.3, pane: 'routes' });
+  lagen.grond = new Grond({ minZoom: 3, maxZoom: 18, updateWhenIdle: false, keepBuffer: 1 }).addTo(kaart);
+  lagen.grond.on('tileerror', () => { if (!lagen.grond.gemeld) { lagen.grond.gemeld = true; noteer('Kaarttegel niet geladen'); } });
+  lagen.net = L.polyline([], { renderer: boven, pane: 'routes', weight: 2.5, opacity: 0.8, interactive: false }).addTo(kaart);
   lagen.rand = L.polyline([], { renderer: boven, pane: 'routes', weight: 9, interactive: false }).addTo(kaart);
   lagen.route = L.polyline([], { renderer: boven, pane: 'routes', weight: 5, interactive: false }).addTo(kaart);
   lagen.aanlooprand = L.polyline([], { renderer: boven, pane: 'routes', weight: 9, interactive: false }).addTo(kaart);
   lagen.aanloop = L.polyline([], { renderer: boven, pane: 'routes', weight: 5, color: kleur('aanloop'), dashArray: '2 9', interactive: false }).addTo(kaart);
-  lagen.knopen = L.layerGroup().addTo(kaart);
-  lagen.schatten = L.layerGroup().addTo(kaart);
-  lagen.plekken = L.layerGroup().addTo(kaart);
-  lagen.haltes = L.layerGroup().addTo(kaart);
-  lagen.plaatsen = L.layerGroup().addTo(kaart);
-  const schik = () => {
-    const zoom = kaart.getZoom();
-    for (const [naam, vanaf] of [['weg', 11], ['waterloop', 13], ['tram', 13], ['straat', 14], ['pad', 14]]) {
-      if (zoom >= vanaf !== kaart.hasLayer(lagen[naam])) zoom >= vanaf ? lagen[naam].addTo(kaart) : lagen[naam].remove();
-    }
-    lagen.plaatsen.clearLayers();
-    const bezet = [], rang = { town: 0, village: 1, hamlet: 2 };
-    for (const [naam, x, y, soort] of [...data.plaatsen].sort((p, q) => rang[p[3]] - rang[q[3]])) {
-      if (soort === 'hamlet' && zoom < 14) continue;
-      if (soort === 'village' && zoom < 12) continue;
-      const p = kaart.project([y, x], zoom), breed = naam.length * 4.2;
-      if (bezet.some((b) => Math.abs(b.y - p.y) < 20 && Math.abs(b.x - p.x) < b.breed + breed + 6)) continue;
-      bezet.push({ x: p.x, y: p.y, breed });
-      L.marker([y, x], { interactive: false, keyboard: false, icon: L.divIcon({ className: `plaats ${soort === 'hamlet' ? 'gehucht' : ''}`, iconSize: [0, 0], html: el('span', { textContent: naam }) }) }).addTo(lagen.plaatsen);
-    }
-    tekenKnopen();
-  };
-  kaart.on('zoomend', () => { schik(); tekenPlekken(); });
+  for (const naam of ['knopen', 'schatten', 'plekken', 'haltes', 'plaatsen']) lagen[naam] = L.layerGroup().addTo(kaart);
+  kaart.on('zoomend', tekenPlekken);
+  kaart.on('moveend', () => { tekenPlaatsen(); tekenKnopen(); if (staat.caches.length > 400 || kaart.getZoom() >= 11 !== vanDichtbij) tekenSchatten(); straks(laadBeeld, 150); });
   kaart.on('dragstart', () => { if (onderweg) onderweg.volgt = false; });
   kaart.on('click', (e) => { // alleen dicht bij een genummerd knooppunt
-    const { knoop } = S.dichtsteKnoop(net, [e.latlng.lng, e.latlng.lat], (k) => k.nr), [x, y] = net.knopen[knoop].punt;
-    if (kaart.latLngToContainerPoint([y, x]).distanceTo(e.containerPoint) <= 28) kiesKnoop(knoop);
+    const { knoop } = S.dichtsteKnoop(net, [e.latlng.lng, e.latlng.lat], (k) => k.nr), punt = net.knopen[knoop]?.punt;
+    if (punt && kaart.latLngToContainerPoint([punt[1], punt[0]]).distanceTo(e.containerPoint) <= 28) kiesKnoop(knoop);
     else tikLijn(e.latlng);
   });
   kleurKaart();
-  schik();
   new ResizeObserver(() => kaart.invalidateSize()).observe($('kaart'));
 }
 
 function kleurKaart() {
-  for (const n of ['water', 'bebouwd', 'groen', 'park', 'zand', 'bos']) lagen[n].setStyle({ fillColor: kleur(`k-${n}`) });
-  for (const n of ['pad', 'straat', 'weg', 'tram', 'net']) lagen[n].setStyle({ color: kleur(`k-${n}`) });
-  lagen.waterloop.setStyle({ color: kleur('k-water') });
+  kleuren = new Map();
+  lagen.grond.redraw();
+  lagen.net.setStyle({ color: kleur('k-net') });
   lagen.rand.setStyle({ color: kleur('papier') });
   lagen.aanlooprand.setStyle({ color: kleur('papier') });
   lagen.route.setStyle({ color: kleur('route') });
@@ -147,7 +164,117 @@ function kleurKaart() {
   ik?.setStyle({ fillColor: kleur('aanloop') });
 }
 
-const knoopNaam = (i) => (net.knopen[i].nr ? `knooppunt ${net.knopen[i].nr}` : 'een punt zonder nummer');
+// ---------- De omgeving laden ----------
+
+// De wandelroutes staan per vak van ongeveer 11 bij 11 km klaar. Zo laadt je telefoon enkel de streek die je bekijkt.
+const BX = 0.16, BY = 0.1;
+let gebieden = null; // welke vakken bestaan: per rij [eerste, aantal, eerste, aantal, …]
+const geladen = new Map();
+const vakVan = ([x, y]) => [Math.floor((x + 180) / BX), Math.floor((y + 90) / BY)];
+const rondom = ([x, y], meter) => { const dx = meter / (111320 * Math.cos(y * Math.PI / 180)), dy = meter / 110574; return [x - dx, y - dy, x + dx, y + dy]; };
+const omhels = (punten, meter = 0) => { const g = [0, 1].map((a) => punten.map((p) => p[a])); const [w, z] = rondom([Math.min(...g[0]), Math.min(...g[1])], meter), [, , o, n] = rondom([Math.max(...g[0]), Math.max(...g[1])], meter); return [w, z, o, n]; };
+function vakkenVoor([w, z, o, n]) {
+  const [x0, y0] = vakVan([w, z]), [x1, y1] = vakVan([o, n]), uit = [];
+  for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) uit.push([x, y]);
+  return uit;
+}
+const bestaat = ([x, y]) => { const rij = gebieden?.rijen[y] || []; for (let i = 0; i < rij.length; i += 2) if (x >= rij[i] && x < rij[i] + rij[i + 1]) return true; return false; };
+const nogTeLaden = (gebied) => !gebieden || vakkenVoor(gebied).some((v) => bestaat(v) && geladen.get(v.join('_')) !== true);
+
+/** Laadt de routes in een gebied. Geeft terug of er iets bij kwam; een fout betekent meestal dat er geen internet is. */
+async function laad(gebied) {
+  gebieden ??= await haal('gebieden/index.json').then((g) => { $('datum').textContent = new Date(`${g.datum}T12:00`).toLocaleDateString('nl-BE', { day: 'numeric', month: 'long', year: 'numeric' }); return g; });
+  const voor = net.trajecten.length;
+  await Promise.all(vakkenVoor(gebied).filter(bestaat).map((v) => {
+    const naam = v.join('_'), al = geladen.get(naam);
+    if (al) return al;
+    const bezig = haal(`gebieden/${naam}.json`).then((d) => { S.voegVakToe(net, d); geladen.set(naam, true); });
+    geladen.set(naam, bezig);
+    bezig.catch(() => geladen.delete(naam));
+    return bezig;
+  }));
+  if (net.trajecten.length === voor) return false;
+  tekenNet();
+  return true;
+}
+function tekenNet() {
+  lagen.net.setLatLngs(net.trajecten.filter((t) => t.natuur !== null && !t.straat).map((t) => t.lijn.map(([x, y]) => [y, x])));
+  werkHaltes();
+  tekenKnopen();
+}
+
+/** Wat je op de kaart bekijkt, laadt mee. Van heel ver af heeft dat geen zin. */
+async function laadBeeld() {
+  if (kaart.getZoom() < 11) { toonHierKnop(); return; }
+  const b = kaart.getBounds();
+  try { await laad([b.getWest(), b.getSouth(), b.getEast(), b.getNorth()]); } catch { /* geen internet: wat er al is, blijft */ }
+  toonHierKnop();
+}
+
+/** Hoe ver rond een start de routes nodig zijn voor de gekozen afstand. */
+const bereikVan = () => Math.max(5000, 1500 + Number(staat.km.split('-')[1]) * 500);
+
+/** De knop die wandelingen zoekt in het stuk kaart dat je bekijkt, zodra je start daar niet bij is. */
+function toonHierKnop() {
+  const van = staat.van === null ? null : net.knopen[staat.van].punt, midden = kaart.getCenter();
+  const ver = !van || (S.afstand(van, [midden.lng, midden.lat]) > 1500 && !kaart.getBounds().contains([van[1], van[0]]));
+  $('zoekhier').hidden = !!(onderweg || beleef || !ver || kaart.getZoom() < 11);
+}
+async function zoekHier() {
+  const knop = $('zoekhier'), m = kaart.getCenter(), punt = [((m.lng + 540) % 360) - 180, m.lat];
+  knop.disabled = true;
+  knop.textContent = 'Even zoeken…';
+  try {
+    const i = await startBij(punt);
+    if (i === null) toost('Hier vindt Schatpad geen wandelroutes of paden. Schuif de kaart een stukje op.', 8000);
+    else { noteer('Gezocht waar de kaart staat'); zetPunt('van', i); }
+  } catch { toost('De routes konden niet geladen worden. Kijk of je internet hebt en probeer opnieuw.', 8000); }
+  knop.disabled = false;
+  knop.textContent = 'Zoek wandelingen hier';
+  toonHierKnop();
+}
+
+const VERST = 5000; // zo ver zoeken we rond een gekozen knooppunt
+/** De beste startknoop bij een punt. Zonder bewegwijzerde routes in de buurt maakt Schatpad een netwerk van paden en rustige straten. */
+async function startBij(punt) {
+  await laad(rondom(punt, Math.max(bereikVan(), VERST)));
+  const [min, max] = staat.km.split('-').map((k) => k * 1000);
+  const { knoop, meter } = S.dichtsteKnoop(net, punt, (k) => !k.straat);
+  if (knoop >= 0 && meter <= 3000 && (staat.soort === 'ab' || [1000, 2500, VERST].some((straal) => S.rondjes(net, knoop, min, max, straal).length))) return knoop;
+  return maakPaden(punt);
+}
+const padVakken = new Set();
+async function maakPaden(punt, ruim = false) {
+  const straal = ruim ? 3500 : Math.min(3000, Math.max(1500, Number(staat.km.split('-')[1]) * 350)), gebied = rondom(punt, straal), sleutel = T.tegelsVoor(gebied).join(' ');
+  if (!padVakken.has(sleutel)) {
+    const rij = await Promise.all(T.tegelsVoor(gebied).map(async ([x, y]) => [x, y, await T.haalTegel(T.DIEPST, x, y)]));
+    S.voegPadenToe(net, T.stratenUit(rij, gebied), T.natuurIn(rij));
+    padVakken.add(sleutel);
+    tekenNet();
+    noteer('Netwerk van paden gemaakt');
+  }
+  const { knoop, meter } = S.dichtsteKnoop(net, punt, (k) => k.straat && k.buren.length > 2);
+  const [min, max] = staat.km.split('-').map((k) => k * 1000);
+  if (knoop >= 0 && meter < 1500 && (staat.soort === 'ab' || S.rondjes(net, knoop, min, max).length)) return knoop;
+  return ruim ? null : maakPaden(punt, true); // weinig paden: verder kijken
+}
+
+/** De haltes van tram en trein rond je start, met het knooppunt waar je er begint. */
+function werkHaltes() {
+  const m = kaart.getCenter(), punt = staat.van === null ? [m.lng, m.lat] : net.knopen[staat.van].punt, gezien = new Set();
+  haltes = [];
+  for (const h of net.haltes.map((k) => ({ ...k, ver: S.afstand(k.punt, punt) })).filter((k) => k.ver < 15000).sort((a, b) => a.ver - b.ver)) {
+    const { knoop, meter } = S.dichtsteKnoop(net, h.punt);
+    if (knoop < 0 || meter > 800 || gezien.has(knoop)) continue;
+    gezien.add(knoop);
+    haltes.push({ ...h, knoop, meter });
+    if (haltes.length === 15) break;
+  }
+}
+
+const knoopNaam = (i) => (net.knopen[i].nr ? `knooppunt ${net.knopen[i].nr}` : 'een splitsing');
+/** Een knoop zoals je erover praat: de halte, of het nummer met het dorp erbij. */
+const startNaam = (i) => { const h = haltes.find((k) => k.knoop === i), p = plaatsBij(net.knopen[i].punt); return h?.naam || (net.knopen[i].nr ? `${knoopNaam(i)}${p ? ` in ${p}` : ''}` : p || knoopNaam(i)); };
 const getal = (t) => Number(t).toLocaleString('nl-BE');
 
 function tekenKnopen() {
@@ -162,9 +289,14 @@ function tekenKnopen() {
     if (bezet.some((q) => q.distanceTo(p) < 26)) return false;
     bezet.push(p); return true;
   };
+  const zoom = kaart.getZoom(), beeld = kaart.getBounds().pad(0.3);
+  if (zoom < 11 && !w) return;
   net.knopen.forEach((k, i) => {
-    if (!k.buren.length) return;
+    if (!k.buren.length || !beeld.contains([k.punt[1], k.punt[0]])) return;
     const groot = eind.has(i);
+    if (!groot && !opRoute.has(i) && (zoom < 12 || (!k.nr && zoom < 15))) return;
+    if (!k.nr && !groot && !k.straat && k.buren.length < 3) return;
+    if (k.straat && !groot) return;
     const cls = ['knoop', opRoute.has(i) && 'op-route', groot && 'eind', !groot && (!k.nr || (bereik ? !past(i) : klein && !opRoute.has(i))) && 'klein'].filter(Boolean).join(' ');
     const tekst = groot && staat.soort === 'ab' ? (i === staat.van ? 'A' : 'B') : k.nr || '';
     const vast = !k.nr; // zonder bordje op het terrein, dus niet te kiezen
@@ -178,8 +310,8 @@ function tekenKnopen() {
 
 /** De genummerde knooppunten op een afstand die je koos, zolang je bij A naar B nog geen aankomst hebt. */
 function kiesbaar() {
-  if (staat.soort !== 'ab' || staat.naar !== null || beleef) return null;
-  const [min, max] = staat.km.split('-').map((k) => k * 1000), { d } = S.afstandenTot(net, staat.van);
+  if (staat.soort !== 'ab' || staat.van === null || staat.naar !== null || beleef) return null;
+  const [min, max] = staat.km.split('-').map((k) => k * 1000), { d } = S.afstandenTot(net, staat.van, undefined, max);
   return new Set(net.knopen.flatMap((k, i) => (k.nr && d[i] <= max && d[i] >= min / 2 ? [i] : [])));
 }
 
@@ -191,32 +323,47 @@ function tekenRoute(inBeeld) {
   const lijn = (beleef ? beleef.lijn : w ? S.lijnVan(net, w) : []).map(([x, y]) => [y, x]);
   lagen.rand.setLatLngs(lijn);
   lagen.route.setLatLngs(lijn);
-  if (w) schrijf(KEUZE, w.via ? { ...w.basis, via: w.via } : { knopen: w.knopen, trajecten: w.trajecten });
+  if (w) schrijf(KEUZE, { code: S.naarCode(net, w.via ? w.basis : w), via: w.via && viaUit(w.via) });
   const doel = w ? w.knopen[0] : staat.soort === 'ab' && !beleef ? staat.van : null;
   const erheen = aanloop && doel !== null ? aanloop.wegen.lijn(doel).map(([x, y]) => [y, x]) : [];
   lagen.aanlooprand.setLatLngs(erheen);
   lagen.aanloop.setLatLngs(erheen);
-  lagen.schatten.clearLayers();
   lagen.haltes.clearLayers();
   beleef?.haltes.forEach(([naam, x, y], i) => {
     L.marker([y, x], { icon: L.divIcon({ className: 'knoop op-route halte', iconSize: [34, 34], html: el('i', { textContent: i + 1 }) }), title: naam, alt: `Halte ${i + 1}: ${naam}`, keyboard: false, zIndexOffset: 800 })
       .bindPopup(el('div', {}, el('strong', { textContent: `Halte ${i + 1}` }), el('br'), naam)).addTo(lagen.haltes);
   });
+  tekenSchatten();
+  tekenKnopen();
+  tekenPlekken();
+  toonHierKnop();
+  if (inBeeld && !lijn.length && staat.soort === 'ab' && staat.van !== null && !beleef) { // ruim genoeg om een aankomst aan te tikken
+    const om = [staat.van, ...kiesbaar()].map((i) => [...net.knopen[i].punt].reverse());
+    kaart.fitBounds(L.latLngBounds(om).pad(0.05), { animate: false, maxZoom: 15 });
+  }
+  if (inBeeld && lijn.length) kaart.fitBounds(beleef ? L.latLngBounds(lijn) : L.latLngBounds([...lijn, ...erheen, ...(aanloop ? [] : [[...net.knopen[staat.van].punt].reverse()])]), { padding: [30, 30], maxZoom: 16, animate: false });
+  else if (inBeeld && staat.van !== null) { const [x, y] = net.knopen[staat.van].punt; if (!kaart.getBounds().contains([y, x])) kaart.setView([y, x], Math.max(13, kaart.getZoom()), { animate: false }); }
+}
+
+let vanDichtbij = null;
+/** Je caches op de kaart. Van ver af volstaat een stip; zijn het er veel, dan tekenen we alleen wat in beeld is. */
+function tekenSchatten() {
+  lagen.schatten.clearLayers();
+  const w = beleef ? null : lijst[gekozen], beeld = kaart.getBounds().pad(0.3), dichtbij = vanDichtbij = kaart.getZoom() >= 11;
   const langs = new Set(beleef ? staat.caches.flatMap((c, i) => (S.cachesLangs(beleef.lijn, [c], staat.marge).length ? [i] : [])) : w && [...w.caches, ...w.extra]);
   staat.caches.forEach((c, i) => {
+    if (staat.caches.length > 400 && !beeld.contains([c.punt[1], c.punt[0]])) return;
+    if (!dichtbij && !langs.has(i)) { L.circleMarker([c.punt[1], c.punt[0]], { radius: 3, stroke: false, fillColor: kleur('cache'), fillOpacity: 0.7, interactive: false }).addTo(lagen.schatten); return; }
     const klasse = c.soort === 'uitzicht' ? 'uitzicht' : `schat ${staat.log[c.code] ? 'gevonden' : S.isDoosje(c) ? '' : 'opdracht'} ${langs.has(i) ? '' : 'ver'}`;
     const teken = c.soort === 'uitzicht' ? kijker() : el('i', {}, el('b', { textContent: staat.log[c.code] ? '✓' : S.isDoosje(c) ? '' : '?' }));
     L.marker([c.punt[1], c.punt[0]], { icon: L.divIcon({ className: klasse, iconSize: [36, 36], html: teken }), title: c.naam, alt: `${SOORT[c.soort] || SOORT.doosje}: ${c.naam}`, zIndexOffset: 700 })
       .on('click', () => toonCache(c)).addTo(lagen.schatten);
   });
-  tekenKnopen();
-  tekenPlekken();
-  if (inBeeld && !lijn.length && staat.soort === 'ab' && !beleef) { // ruim genoeg om een aankomst aan te tikken
-    const om = [staat.van, ...kiesbaar()].map((i) => [...net.knopen[i].punt].reverse());
-    kaart.fitBounds(L.latLngBounds(om).pad(0.05), { animate: false, maxZoom: 15 });
-  }
-  if (inBeeld && lijn.length) kaart.fitBounds(beleef ? L.latLngBounds(lijn) : L.latLngBounds([...lijn, ...erheen, ...(aanloop ? [] : [[...net.knopen[staat.van].punt].reverse()])]), { padding: [30, 30], maxZoom: 16, animate: false });
 }
+
+/** Toevoegingen met plaatsen in plaats van nummers, om te bewaren; en terug. */
+const viaUit = (via) => via.map((v) => (v.knoop === undefined ? v : { bij: net.knopen[v.knoop].punt, op: v.op }));
+const viaIn = (via) => (via || []).flatMap((v) => { if (!v.bij) return v.knoop === undefined ? [v] : []; const { knoop, meter } = S.dichtsteKnoop(net, v.bij); return meter < 25 ? [{ knoop, op: v.op }] : []; });
 
 // ---------- Keuzes ----------
 
@@ -224,10 +371,10 @@ function vulPunten() {
   for (const id of ['van', 'naar']) {
     const s = $(id), i = staat[id], halte = haltes.find((h) => h.knoop === i);
     s.replaceChildren();
-    if (aanloop && id === 'van' && staat.soort === 'rondje') { s.append(new Option('Waar ik nu ben', i)); s.append(el('optgroup', { label: 'Bij een tramhalte' }, ...haltes.filter((h) => h.knoop !== i).map((h) => new Option(`${h.naam} (${knoopNaam(h.knoop)})`, h.knoop)))); s.value = String(i); continue; }
+    if (aanloop && id === 'van' && staat.soort === 'rondje') { s.append(new Option('Waar ik nu ben', i)); s.append(el('optgroup', { label: 'Bij een halte in de buurt' }, ...haltes.filter((h) => h.knoop !== i).map((h) => new Option(`${h.naam} (${knoopNaam(h.knoop)})`, h.knoop)))); s.value = String(i); continue; }
     if (i !== null && !halte) s.append(new Option(`Gekozen op de kaart: ${knoopNaam(i)}`, i));
     if (i === null) s.append(new Option('Kies een punt', ''));
-    s.append(el('optgroup', { label: 'Bij een tramhalte' }, ...haltes.map((h) => new Option(`${h.naam} (${knoopNaam(h.knoop)})`, h.knoop))));
+    s.append(el('optgroup', { label: 'Bij een halte in de buurt' }, ...haltes.map((h) => new Option(`${h.naam} (${knoopNaam(h.knoop)})`, h.knoop))));
     s.value = i === null ? '' : String(i);
   }
   const ab = staat.soort === 'ab';
@@ -238,17 +385,23 @@ function vulPunten() {
   $('tip').textContent = [
     aanloop && !kiesAankomst && 'De blauwe stippellijn is de weg vanaf waar je was toen je tikte.',
     aanloop && kiesAankomst && `Het is ${ver(aanloop.wegen.meter[staat.van])} te voet tot ${knoopNaam(staat.van)}.`,
-    kiesAankomst && 'Tik op de kaart op het knooppunt waar je wilt aankomen.',
+    kiesAankomst && staat.van !== null && 'Tik op de kaart op het knooppunt waar je wilt aankomen.',
     aanloop?.vaag && `Je locatie is maar op ongeveer ${ver(aanloop.vaag)} juist, dus die weg kan afwijken. Schatpad past ze aan zodra je locatie beter is.`,
   ].filter(Boolean).join(' ');
-  const [a, b] = staat.km.split('-'), naam = (i) => haltes.find((h) => h.knoop === i)?.naam || knoopNaam(i);
-  const start = aanloop ? 'waar je nu bent' : naam(staat.van);
-  $('keuzetekst').textContent = `${ab ? `Van ${start} naar ${staat.naar === null ? '?' : naam(staat.naar)}` : `Rondje vanaf ${start}`}, ${getal(a)} tot ${getal(b)} km`;
+  const [a, b] = staat.km.split('-');
+  toonKeuze();
   for (const r of document.querySelectorAll('[name=km]')) r.checked = r.value === staat.km;
   $('kmvan').value = a; $('kmtot').value = b;
   document.querySelector('.vrij').classList.toggle('aan', !document.querySelector('[name=km]:checked'));
-  $('volgorde').hidden = !staat.caches.length;
+  $('volgorde').hidden = !staat.caches.length || !lijst.length;
   $('hier').setAttribute('aria-pressed', !!aanloop);
+}
+
+/** Je keuze in één zin, boven de ingeklapte keuzes. */
+function toonKeuze() {
+  const ab = staat.soort === 'ab', [a, b] = staat.km.split('-'), start = aanloop ? 'waar je nu bent' : staat.van === null ? '' : startNaam(staat.van);
+  if (staat.van === null) { $('keuzetekst').textContent = `${ab ? 'Van A naar B' : 'Rondje'}, ${getal(a)} tot ${getal(b)} km`; return; }
+  $('keuzetekst').textContent = `${ab ? `Van ${start} naar ${staat.naar === null ? '?' : startNaam(staat.naar)}` : `Rondje vanaf ${start}`}, ${getal(a)} tot ${getal(b)} km`;
 }
 
 const hoofd = (t) => t[0].toUpperCase() + t.slice(1);
@@ -276,8 +429,8 @@ function wijs(punt) {
 function vergeetWijzer() { wijzer?.remove(); kaart.closePopup(); }
 
 /** Een kort bericht bij een punt op de kaart. */
-const wolk = (plek, kop, tekst) => L.popup({ closeButton: false, autoPanPaddingTopLeft: [12, 72], autoPanPaddingBottomRight: [72, 12], offset: [0, -4], className: 'wolk' })
-  .setLatLng([plek[1], plek[0]]).setContent(el('div', {}, el('b', { textContent: kop }), el('span', { textContent: tekst }))).openOn(kaart);
+const wolk = (plek, kop, tekst, ...meer) => L.popup({ closeButton: false, autoPanPaddingTopLeft: [12, 72], autoPanPaddingBottomRight: [72, 12], offset: [0, -4], className: 'wolk' })
+  .setLatLng([plek[1], plek[0]]).setContent(el('div', {}, el('b', { textContent: kop }), el('span', { textContent: tekst }), ...meer)).openOn(kaart);
 
 /** Een tik op je wandeling, of op een ander stuk van het netwerk, toont afstand en tijd. */
 function tikLijn({ lng, lat }) {
@@ -294,11 +447,16 @@ function tikLijn({ lng, lat }) {
       return;
     }
   }
-  let beste = { meter: bereik };
-  for (const t of net.trajecten) { const d = S.totLijn(punt, t.lijn); if (d.meter < beste.meter) beste = { ...d, t }; }
-  if (!beste.t) return;
-  const { t } = beste, namen = [t.a, t.b].map((i) => net.knopen[i].nr);
-  wolk(S.puntOp(t.lijn, beste.langs), namen.every(Boolean) ? `Tussen ${namen[0]} en ${namen[1]}` : 'Stuk van het netwerk', samen([`${ver(t.lengte)}, ${minuten(t.lengte)}`, bodem(t)]));
+  const beste = S.dichtsteTraject(net, punt, bereik);
+  if (!beste) return;
+  const t = net.trajecten[beste.traject], namen = [t.a, t.b].map((i) => net.knopen[i].nr), routes = (t.routes || []).map((n) => net.routes[n].naam).filter(Boolean);
+  const einde = beste.langs < t.lengte / 2 ? t.a : t.b;
+  const knoppen = (staat.soort === 'ab' ? [['Vertrek hier', 'van'], ['Kom hier aan', 'naar']] : [['Start hier', 'van']]).filter(([, welk]) => welk === 'van' || (staat.van !== null && staat.van !== einde)).map(([textContent, welk]) => {
+    const knop = el('button', { type: 'button', textContent });
+    knop.addEventListener('click', () => { kaart.closePopup(); zetPunt(welk, einde); });
+    return knop;
+  });
+  wolk(S.puntOp(t.lijn, beste.langs), routes[0] || (namen.every(Boolean) ? `Tussen ${namen[0]} en ${namen[1]}` : t.straat ? 'Pad of straat' : 'Stuk van het netwerk'), samen([`${ver(t.lengte)}, ${minuten(t.lengte)}`, bodem(t)]), ...knoppen);
 }
 
 /** Hoeveel je stijgt, afgerond op 5 m: preciezer is het terreinmodel langs een pad niet. */
@@ -331,7 +489,7 @@ function verloop(w) {
     ruit.style.left = `${100 * langs / route.lengte}%`;
     strook.append(ruit);
   }
-  const tekst = el('output', { id: 'schuiftekst', textContent: `Schuif, of tik op de lijn, voor afstand${net.trajecten[0].hoogte ? ', tijd en hoogte' : ' en tijd'}.` });
+  const tekst = el('output', { id: 'schuiftekst', textContent: `Schuif, of tik op de lijn, voor afstand${S.profiel(net, w) ? ', tijd en hoogte' : ' en tijd'}.` });
   const schuif = el('input', { type: 'range', id: 'schuif', min: 0, max: lengte, step: 10, value: 0, ariaLabel: 'Punt op de wandeling' });
   schuif.addEventListener('input', () => {
     const langs = Number(schuif.value), regels = leesPunt(w, route, langs);
@@ -347,22 +505,20 @@ function verloop(w) {
 
 // ---------- Tram bij de aankomst ----------
 
-/** De halte die te voet het dichtst bij de aankomst ligt. Zolang de straten nog laden, in vogelvlucht. */
-function halteBij(knoop) {
-  const { punt } = net.knopen[knoop], rij = tramhaltes.map((h) => ({ ...h, meter: S.afstand(h.punt, punt), vlucht: true })).sort((a, b) => a.meter - b.meter);
-  if (!straten || !rij.length) return rij[0];
-  return rij.slice(0, 3).map((h) => ({ ...h, meter: S.wegenVanaf(straten, net, h.punt).afstand(knoop), vlucht: false })).sort((a, b) => a.meter - b.meter)[0];
+/** De haltes het dichtst bij de aankomst, in vogelvlucht. */
+function haltesBij(knoop) {
+  const { punt } = net.knopen[knoop];
+  return net.haltes.map((h) => ({ ...h, meter: S.afstand(h.punt, punt), vlucht: true })).filter((h) => h.meter < 3000).sort((a, b) => a.meter - b.meter).slice(0, 3);
 }
 function tramTerug(w) {
-  const eind = w.knopen.at(-1), regel = el('p', { className: 'tram' });
-  const zet = () => {
-    const h = halteBij(eind);
-    if (!h || !(h.meter < 3000)) return false;
-    regel.replaceChildren('Tram terug: ', el('b', { textContent: h.naam }), `, ${ver(h.meter)}${h.vlucht ? ' in vogelvlucht' : ''}`);
-    return true;
-  };
-  if (!zet()) return null;
-  if (!straten) haalStraten().then(() => new Promise((r) => { setTimeout(r, 50); })).then(() => { if (regel.isConnected) zet(); }).catch(() => {});
+  const eind = w.knopen.at(-1), rij = haltesBij(eind), regel = el('p', { className: 'tram' });
+  const zet = (h) => regel.replaceChildren(h.soort === 'trein' ? 'Trein terug: ' : 'Tram terug: ', el('b', { textContent: h.naam }), `, ${ver(h.meter)}${h.vlucht ? ' in vogelvlucht' : ''}`);
+  if (!rij.length) return null;
+  zet(rij[0]);
+  haalStraten(rij.map((h) => h.punt), w).then(() => new Promise((r) => { setTimeout(r, 50); })).then(() => {
+    const [h] = rij.map((k) => ({ ...k, meter: S.wegenVanaf(straten, net, k.punt).afstand(eind), vlucht: false })).filter((k) => k.meter < 4000).sort((a, b) => a.meter - b.meter);
+    if (h && regel.isConnected) zet(h);
+  }).catch(() => {});
   return regel;
 }
 
@@ -450,7 +606,7 @@ function zetPunt(welk, i, open = null) {
   staat[welk] = i;
   if (open) delete staat.terugNaar;
   zoek({ vorige: open });
-  toost(`${haltes.find((h) => h.knoop === i)?.naam || hoofd(knoopNaam(i))} gekozen.`, 8000, () => {
+  toost(`${hoofd(startNaam(i))} gekozen.`, 8000, () => {
     staat.van = oud.van; staat.naar = oud.naar; zetPlek(oud.aanloop);
     zoek({ vorige: oud.w });
   });
@@ -458,12 +614,12 @@ function zetPunt(welk, i, open = null) {
 
 const teDoen = (c) => S.isDoosje(c) && !staat.log[c.code];
 
-/** De drie tramhaltes met het beste rondje voor caches; null maakt de lijst leeg. */
+/** De drie startplaatsen met het beste rondje voor caches; null maakt de lijst leeg. */
 let besteZoek = 0;
 function toonBesten(rij) {
   besteZoek++;
   $('meeste').setAttribute('aria-expanded', !!rij);
-  $('besten').replaceChildren(...(!rij ? [] : !rij.length ? [el('p', { className: 'tip', textContent: 'Bij geen enkele tramhalte ligt een cache langs een rondje van deze afstand. Kies een langere afstand.' })]
+  $('besten').replaceChildren(...(!rij ? [] : !rij.length ? [el('p', { className: 'tip', textContent: 'Binnen 10 km van je start ligt geen cache langs een rondje van deze afstand. Kies een langere afstand.' })]
     : rij.map(({ start, w }) => {
       const knop = el('button', { type: 'button' }, el('strong', { textContent: start.naam }), el('small', { textContent: `${tel(w.caches.length, 'cache', 'caches')}, ${km(w.lengte)} km, ${w.natuur}% natuur${S.vooralHeenWeer(net, w) ? ', loopt vooral heen en weer' : ''}` }));
       knop.addEventListener('click', () => {
@@ -478,9 +634,16 @@ async function zoekBesten() {
   if ($('besten').childElementCount) { toonBesten(null); return; }
   const [min, max] = staat.km.split('-').map((k) => k * 1000);
   const nr = ++besteZoek;
-  $('besten').replaceChildren(el('p', { className: 'tip', textContent: 'Even zoeken bij alle tramhaltes…' }));
-  // tussen twee haltes krijgt het scherm even tijd; kies je intussen iets anders, dan stopt het zoeken
-  const rij = await S.besteStarts(net, haltes, staat.caches, { min, max, marge: staat.marge, telt: teDoen, verder: () => new Promise((r) => { setTimeout(() => r(nr === besteZoek), 0); }) });
+  $('besten').replaceChildren(el('p', { className: 'tip', textContent: 'Even zoeken in de buurt…' }));
+  const midden = net.knopen[staat.van].punt;
+  try { await laad(rondom(midden, 10000)); } catch { /* dan met wat er al is */ }
+  // Haltes eerst, en verder de knooppunten met de meeste caches binnen een kwartier stappen.
+  const doel = staat.caches.filter((c) => teDoen(c) && S.afstand(c.punt, midden) < 11000);
+  const rang = net.knopen.flatMap((k, i) => (k.buren.length > 1 && !k.straat && S.afstand(k.punt, midden) < 10000 ? [{ knoop: i, n: doel.filter((c) => S.afstand(c.punt, k.punt) < 1000).length }] : [])).filter((k) => k.n).sort((a, b) => b.n - a.n);
+  const starts = haltes.filter((h) => doel.some((c) => S.afstand(c.punt, h.punt) < 1500)).slice(0, 10);
+  for (const k of rang) { if (starts.length >= 18) break; if (starts.every((q) => S.afstand(net.knopen[q.knoop].punt, net.knopen[k.knoop].punt) > 1200)) starts.push({ knoop: k.knoop, naam: hoofd(startNaam(k.knoop)) }); }
+  // tussen twee starts krijgt het scherm even tijd; kies je intussen iets anders, dan stopt het zoeken
+  const rij = await S.besteStarts(net, starts, staat.caches, { min, max, marge: staat.marge, telt: teDoen, verder: () => new Promise((r) => { setTimeout(() => r(nr === besteZoek), 0); }) });
   if (rij && nr === besteZoek) toonBesten(rij);
 }
 
@@ -494,7 +657,18 @@ function verlies() { // liever geen stuk vervangen waar al een cache ligt
 }
 const metExtra = (w, wat) => S.metVia(net, straten, w.basis || w, [...(w.via || []), wat], verlies());
 
-async function haalStraten() { straten ??= S.maakStraten(await haal('data/straten.json')); }
+/** Straten en paden rond een wandeling en de punten die je nodig hebt, uit de kaart zelf. */
+async function haalStraten(punten = [], w = huidige()) {
+  let gebied = omhels([...punten, ...(w ? S.lijnVan(net, w) : [])], 400);
+  if (T.tegelsVoor(gebied).length > 80 && punten.length) gebied = omhels(punten, 1500);
+  const g = straten?.gebied;
+  if (g && gebied[0] >= g[0] && gebied[1] >= g[1] && gebied[2] <= g[2] && gebied[3] <= g[3]) return;
+  const rij = await Promise.all(T.tegelsVoor(gebied).map(async ([x, y]) => [x, y, await T.haalTegel(T.DIEPST, x, y)]));
+  straten = T.stratenUit(rij, gebied);
+}
+/** De straten van je eigen plek tot voorbij de knoop waar je begint. */
+const stratenRond = (punt, knoop) => { const [w, z, o, n] = rondom(punt, 1500); return haalStraten([[w, z], [o, n], ...(knoop === null ? [] : [net.knopen[knoop].punt])], null); };
+const viaPunten = (via = []) => via.flatMap((v) => (v.punt ? [v.punt] : []));
 
 /** Zet een aangepaste wandeling op de plaats van de gekozen. */
 function zetWandeling(w) {
@@ -526,7 +700,7 @@ function meerKnop(w) {
     vak.hidden = false;
   };
   if (voorstellen.has(w)) toon(voorstellen.get(w));
-  else haalStraten().then(() => new Promise((r) => { setTimeout(r, 50); })).then(() => { // eerst de wandeling tonen, dan het rekenwerk
+  else haalStraten(viaPunten(w.via), w).then(() => new Promise((r) => { setTimeout(r, 50); })).then(() => { // eerst de wandeling tonen, dan het rekenwerk
     if (!vak.isConnected) return;
     voorstellen.set(w, S.meerCaches(net, straten, w, staat.caches, { max, marge: staat.marge, mag: (c) => S.isDoosje(c) && !staat.log[c.code] }));
     toon(voorstellen.get(w));
@@ -538,7 +712,7 @@ async function voegToe(wat) {
   const oud = huidige(), naam = wat.code !== undefined ? staat.caches.find((c) => c.code === wat.code).naam : hoofd(knoopNaam(wat.knoop));
   if (!oud) return;
   if (wat.code !== undefined) {
-    try { await haalStraten(); } catch { toost('De paden konden niet geladen worden. Kijk of je internet hebt en probeer opnieuw.', 8000); return; }
+    try { await haalStraten([wat.punt, ...viaPunten(oud.via)]); } catch { toost('De paden konden niet geladen worden. Kijk of je internet hebt en probeer opnieuw.', 8000); return; }
     if (huidige() !== oud) return;
   }
   const nieuw = metExtra(oud, wat);
@@ -565,7 +739,7 @@ function routeKnop(c) {
   const zelf = w.via?.some((v) => v.code === c.code);
   if (!zelf && [...w.caches, ...w.extra].some((i) => staat.caches[i] === c)) return el('p', { className: 'zacht', textContent: 'Ligt langs je wandeling.' });
   const knop = el('button', { type: 'button', textContent: zelf ? 'Haal uit wandeling' : 'Voeg toe aan wandeling' });
-  if (!zelf) haalStraten().then(() => new Promise((r) => { setTimeout(r, 50); })).then(() => { // eerst het venster, dan het rekenwerk
+  if (!zelf) haalStraten([c.punt, ...viaPunten(w.via)]).then(() => new Promise((r) => { setTimeout(r, 50); })).then(() => { // eerst het venster, dan het rekenwerk
     if (!knop.isConnected) return;
     const met = metExtra(w, { code: c.code, punt: c.punt });
     knop.textContent = met ? `Voeg toe aan wandeling (${verschil(met.lengte - w.lengte)})` : 'Geen pad tot bij deze cache';
@@ -580,19 +754,29 @@ function zetPlek(nieuw) {
   try { nieuw ? sessionStorage.setItem(EIGENPLEK, JSON.stringify({ punt: nieuw.punt, vaag: nieuw.vaag, op: nieuw.op })) : sessionStorage.removeItem(EIGENPLEK); } catch { /* dan niet na herladen */ }
 }
 
+let zoekNr = 0, zonderNet = false;
 /** Zoekt wandelingen. `vorige` is een wandeling die open moet blijven, ook als een andere nu beter scoort. */
 function zoek({ inBeeld = true, vorige = null } = {}) {
   const [min, max] = staat.km.split('-').map((k) => k * 1000);
   buitenBereik = null;
+  if (staat.van !== null && !net.knopen[staat.van].straat && nogTeLaden(rondom(net.knopen[staat.van].punt, bereikVan())) && !zonderNet) { // eerst de omgeving laden
+    const nr = ++zoekNr;
+    $('lijstkop').textContent = 'Wandelingen laden…';
+    laad(rondom(net.knopen[staat.van].punt, bereikVan())).catch(() => { zonderNet = true; setTimeout(() => { zonderNet = false; }, 5000); noteer('Omgeving niet helemaal geladen'); })
+      .then(() => { if (nr === zoekNr) zoek({ inBeeld, vorige }); });
+    return;
+  }
+  zoekNr++;
+  werkHaltes();
   if (!vorige) delete staat.terugNaar; // je koos iets anders
   let gevonden = [];
-  // Vanaf je eigen plek zoeken we verder weg als er vlakbij geen rondje is.
-  if (staat.soort === 'rondje') for (const straal of aanloop ? [1000, 2500, 5000] : [1000]) if (!gevonden.length) gevonden = S.rondjes(net, staat.van, min, max, straal);
-  if (staat.soort === 'ab' && staat.naar !== null) ({ wandelingen: gevonden, buitenBereik } = S.vanNaar(net, staat.van, staat.naar, min, max));
+  // Is er vlakbij geen rondje, dan zoeken we verder weg.
+  if (staat.soort === 'rondje' && staat.van !== null) for (const straal of [1000, 2500, VERST]) if (!gevonden.length) gevonden = S.rondjes(net, staat.van, min, max, straal);
+  if (staat.soort === 'ab' && staat.van !== null && staat.naar !== null) ({ wandelingen: gevonden, buitenBereik } = S.vanNaar(net, staat.van, staat.naar, min, max));
   vorige &&= S.herstel(net, vorige);
   if (vorige) vorige.naarStart = staat.soort === 'ab' ? 0 : Math.round(S.afstand(net.knopen[staat.van].punt, net.knopen[vorige.knopen[0]].punt));
   if (vorige && !gevonden.some((w) => w.sleutel === vorige.sleutel)) gevonden.push(vorige);
-  if (aanloop) gevonden = gevonden.map((w) => S.metAanloop(aanloop.wegen, w));
+  if (aanloop) gevonden = gevonden.map((w) => S.metAanloop(aanloop.wegen, w)).filter((w) => w.aanloop < Infinity || w.sleutel === vorige?.sleutel);
   lijst = S.rangschik(net, gevonden, staat.caches, staat.marge, (c) => S.isDoosje(c) && !staat.log[c.code], staat.volgorde);
   if (vorige) lijst.sort((p, q) => (q.sleutel === vorige.sleutel) - (p.sleutel === vorige.sleutel));
   lijst = lijst.slice(0, MEEST);
@@ -618,19 +802,23 @@ const duur = (m) => { const t = Math.round(m / 4000 * 12) * 5; return t < 60 ? `
 
 const MEEST = 300; // meer heeft in een lijst geen zin
 function kop() {
+  if (staat.van === null) return 'Waar wil je wandelen?';
   if (staat.soort === 'ab' && staat.naar === null) return 'Kies nog een aankomst';
   if (staat.soort === 'ab' && staat.van === staat.naar) return 'Vertrek en aankomst zijn gelijk. Kies een ander punt.';
   if (buitenBereik === 'geen') return 'Tussen deze punten loopt geen aaneengesloten netwerk';
   if (buitenBereik === 'langer') return `De kortste weg is ${km(lijst[0].lengte)} km, langer dan je koos`;
   if (buitenBereik === 'korter') return `Geen wandeling van die lengte. De kortste is ${km(lijst[0].lengte)} km`;
-  if (!lijst.length) return 'Geen rondje van die lengte bij dit punt. Kies een andere afstand of start.';
+  if (!lijst.length) return 'Geen rondje van die lengte binnen 5 km. Kies een andere afstand of start.';
   const wat = staat.soort === 'ab' ? (lijst.length === 1 ? 'wandeling' : 'wandelingen') : (lijst.length === 1 ? 'rondje' : 'rondjes');
+  if (net.knopen[staat.van].straat) return `${lijst.length === MEEST ? `Meer dan ${MEEST}` : lijst.length} ${wat} over paden en straten, zonder bordjes`;
   return `${lijst.length === MEEST ? `Meer dan ${MEEST}` : lijst.length} ${wat} gevonden`;
 }
 
 function toonLijst() {
   $('lijstkop').textContent = kop();
   $('terugnaar').hidden = !staat.terugNaar;
+  $('nogstart').hidden = staat.van !== null;
+  $('overpaden').hidden = !(staat.van !== null && !lijst.length && staat.soort === 'rondje' && !net.knopen[staat.van].straat);
   const gedaan = new Map(staat.wandelingen.filter((b) => b.gedaan.length).map((b) => [sleutelVan(b.code), b]));
   $('lijst').replaceChildren(...lijst.slice(0, getoond).map((w, i) => {
     const hoogte = S.profiel(net, w);
@@ -642,6 +830,8 @@ function toonLijst() {
     if (w.aanloop !== undefined) knop.append(el('small', { className: 'aanloop', textContent: `Eerst ${ver(w.aanloop)} te voet, ongeveer ${minuten(w.aanloop)}, tot ${knoopNaam(w.knopen[0])}${w.aanloop < 100 ? '' : staat.soort === 'ab' ? `. Samen ${km(w.lengte + w.aanloop)} km` : `. Samen ${km(w.lengte + 2 * w.aanloop)} km, heen en terug`}` }));
     const { uitzicht, druk } = S.karakter(net, w), langs = samen([uitzicht > 0 && `langs ${tel(uitzicht, 'uitzichtpunt', 'uitzichtpunten')}`, druk >= 10 && `${druk}% langs een drukke weg`, S.vooralHeenWeer(net, w) && 'loopt vooral heen en weer']);
     if (langs) knop.append(el('small', { textContent: hoofd(langs) }));
+    const routes = S.routesVan(net, w).slice(0, 2).map((r) => r.naam);
+    if (routes.length) knop.append(el('small', { textContent: `Over ${routes.join(' en ')}` }));
     if (w.via?.length) knop.append(el('small', { textContent: 'Door jou uitgebreid' }));
     const eerder = gedaan.size && gedaan.get(w.via?.length ? sleutelVan(netCode(w)) : [...w.trajecten].sort((a, b) => a - b).join('-'));
     if (eerder) knop.append(el('small', { className: 'gedaan', textContent: `✓ ${wanneer(eerder)}` }));
@@ -676,10 +866,10 @@ function detail(w) {
   rest.addEventListener('toggle', () => { meerOpen = rest.open; });
   const soorten = ['onverhard', 'half verhard', 'verhard', 'onbekend'].filter((s) => w.trajecten.some((t) => (bodem(net.trajecten[t]) || 'onbekend') === s));
   rest.append(...[
-    el('summary', {}, el('span', {}, `Knooppunten ${korteNaam(w.knopen)}`, ...(plekken ? [el('small', { textContent: plekken })] : [])), el('b', { ariaHidden: 'true' })),
-    el('ol', { className: 'knooprij', ariaLabel: 'Volg deze knooppunten' }, ...punten.map(({ nr: n, eigen }) => (n ? el('li', { className: 'bord', textContent: n }) : eigen !== undefined ? el('li', { className: 'bord eigen', textContent: '◆', title: 'Cache die je toevoegde', ariaLabel: 'toegevoegde cache' }) : el('li', { className: 'bord leeg', title: 'Splitsing zonder nummer', ariaLabel: 'splitsing zonder nummer' })))),
+    el('summary', {}, el('span', {}, nummers.length ? `Knooppunten ${korteNaam(w.knopen)}` : 'Meer over deze wandeling', ...(plekken ? [el('small', { textContent: plekken })] : [])), el('b', { ariaHidden: 'true' })),
+    nummers.length > 0 && el('ol', { className: 'knooprij', ariaLabel: 'Volg deze knooppunten' }, ...punten.map(({ nr: n, eigen }) => (n ? el('li', { className: 'bord', textContent: n }) : eigen !== undefined ? el('li', { className: 'bord eigen', textContent: '◆', title: 'Cache die je toevoegde', ariaLabel: 'toegevoegde cache' }) : el('li', { className: 'bord leeg', title: 'Splitsing zonder nummer', ariaLabel: 'splitsing zonder nummer' })))),
     punten.some((k) => k.eigen !== undefined) && zacht('Een ruit is een cache die je toevoegde. Daar staan geen bordjes: volg de rode lijn over straten en paden.'),
-    punten.some((k) => !k.nr && k.eigen === undefined) && zacht('Een stip is een splitsing zonder nummer. Volg daar de rode lijn op de kaart.'),
+    nummers.length > 0 && punten.some((k) => !k.nr && k.eigen === undefined) && zacht('Een stip is een splitsing zonder nummer. Volg daar de rode lijn op de kaart.'),
     el('p', { className: 'uitleg' }, 'Kleuren in de balk:', ...soorten.map((s) => el('span', {}, el('i', { className: s.replace(' ', '-') }), s))),
     plekKnop(plekken),
   ].filter(Boolean));
@@ -703,8 +893,8 @@ function detail(w) {
   if (opslaan) {
     const melding = el('span', { role: 'status' }), knop = el('button', { type: 'button', textContent: 'GPX-bestand' });
     knop.addEventListener('click', async () => {
-      const naam = `Schatpad ${km(w.lengte)} km: ${nummers.join('-')}`;
-      try { await opslaan(`schatpad-${nummers.join('-')}.gpx`, S.maakGpx(naam, S.lijnVan(net, w), [...w.caches, ...w.extra].map((i) => staat.caches[i]))); melding.textContent = ''; }
+      const naam = `Schatpad ${km(w.lengte)} km: ${nummers.join('-') || S.routesVan(net, w)[0]?.naam || ''}`.replace(/: $/, '');
+      try { await opslaan(`schatpad-${nummers.join('-') || km(w.lengte).replace(',', '.')}.gpx`, S.maakGpx(naam, S.lijnVan(net, w), [...w.caches, ...w.extra].map((i) => staat.caches[i]))); melding.textContent = ''; }
       catch { melding.textContent = 'De route is niet bewaard.'; }
     });
     knoppen.append(knop, melding);
@@ -721,11 +911,12 @@ function detail(w) {
 // ---------- Delen, bewaren en gedaan ----------
 
 const korteNaam = (knopen) => { const n = knopen.map((i) => net.knopen[i].nr).filter(Boolean); return n.length > 9 ? `${n.slice(0, 8).join('-')}…` : n.join('-'); };
+const wandelNaam = (w) => korteNaam(w.knopen) || S.routesVan(net, w)[0]?.naam || `bij ${plaatsBij(net.knopen[w.knopen[0]].punt) || 'een splitsing'}`;
 /** De code van een wandeling zonder de caches die je toevoegde. */
 const netCode = (w) => S.naarCode(net, w.via?.length ? S.metVia(net, straten, w.basis, w.via.filter((v) => v.code === undefined), () => 0) || w.basis : w);
 /** Herkent dezelfde wandeling, ook in de andere richting of met een ander begin. */
-const sleutelVan = (code) => { const w = S.uitCode(net, code); return w && [...w.trajecten].sort((a, b) => a - b).join('-'); };
-const bewaardeVan = (w) => { const sleutel = sleutelVan(netCode(w)); return staat.wandelingen.find((b) => sleutelVan(b.code) === sleutel); };
+const sleutelVan = (code) => { const w = code && S.uitCode(net, code); return w && [...w.trajecten].sort((a, b) => a - b).join('-'); };
+const bewaardeVan = (w) => { const sleutel = sleutelVan(netCode(w)); return sleutel && staat.wandelingen.find((b) => sleutelVan(b.code) === sleutel); };
 
 function deelKnop(w) {
   const knop = el('button', { type: 'button', textContent: 'Delen' });
@@ -734,7 +925,7 @@ function deelKnop(w) {
     noteer('Wandeling delen');
     const klaar = w.via?.some((v) => v.code !== undefined) ? ' Caches die je toevoegde, gaan niet mee.' : '';
     try {
-      if (navigator.share) { await navigator.share({ title: 'Schatpad', text: `Wandeling van ${km(S.uitCode(net, netCode(w)).lengte)} km langs ${korteNaam(w.knopen)}`, url }); if (klaar) toost(klaar.trim(), 6000); return; }
+      if (navigator.share) { await navigator.share({ title: 'Schatpad', text: `Wandeling van ${km(S.uitCode(net, netCode(w)).lengte)} km: ${wandelNaam(w)}`, url }); if (klaar) toost(klaar.trim(), 6000); return; }
       await navigator.clipboard.writeText(url);
       toost(`De link is gekopieerd.${klaar}`, 6000);
     } catch (e) { if (e.name !== 'AbortError') toost('Delen lukt niet in deze browser.', 6000); }
@@ -780,7 +971,7 @@ function onthoud(w, gedaan) {
   let b = bewaardeVan(w);
   if (!b) {
     const via = w.via?.filter((v) => v.code !== undefined || v.knoop === undefined) || [];
-    b = { code: netCode(w), via, km: w.lengte, naam: korteNaam(w.knopen), op: new Date().toISOString(), gedaan: [] };
+    b = { code: netCode(w), via, km: w.lengte, naam: wandelNaam(w), op: new Date().toISOString(), gedaan: [] };
     staat.wandelingen = [b, ...staat.wandelingen];
   }
   if (gedaan) b.gedaan = [...b.gedaan, new Date().toISOString()];
@@ -817,16 +1008,30 @@ function toonMijn() {
   }));
 }
 
+/** De wandeling bij een code. Laadt eerst de streek waar ze ligt; liep ze over gewone paden, dan ook die. */
+async function vindCode(code) {
+  const punten = S.plaatsenVan(code);
+  if (!punten) return null;
+  const midden = omhels(punten), m = [(midden[0] + midden[2]) / 2, (midden[1] + midden[3]) / 2];
+  await laad(omhels(punten, 1000)).catch(() => {});
+  const w = S.uitCode(net, code);
+  if (w) return w;
+  await maakPaden(m);
+  return S.uitCode(net, code);
+}
+
 /** Opent een gedeelde of bewaarde wandeling bovenaan de lijst. */
 async function openCode(code, via = []) {
-  let w = S.uitCode(net, code);
+  let w = await vindCode(code).catch(() => null);
   if (!w) { toost('Deze wandeling past niet op het wandelnetwerk van Schatpad.', 8000); noteer('Wandeling openen mislukt'); return false; }
-  if (via.length) try { await haalStraten(); w = S.metVia(net, straten, w, via, verlies()) || w; } catch { /* dan zonder je caches */ }
+  via = viaIn(via);
+  if (via.length) try { await haalStraten(viaPunten(via), w); w = S.metVia(net, straten, w, via, verlies()) || w; } catch { /* dan zonder je caches */ }
   staat.soort = w.knopen[0] === w.knopen.at(-1) ? 'rondje' : 'ab';
   staat.van = w.knopen[0];
   if (staat.soort === 'ab') staat.naar = w.knopen.at(-1);
   $(`soort-${staat.soort}`).checked = true;
   zetPlek(null);
+  await laad(rondom(net.knopen[staat.van].punt, bereikVan())).catch(() => { zonderNet = true; });
   zoek({ vorige: w });
   scrollTo(0, 0);
   noteer('Wandeling geopend');
@@ -852,12 +1057,12 @@ async function openLink() {
   if (!code) return;
   if (onderweg) { toost('Stop eerst je wandeling om de gedeelde wandeling te openen.', 8000); return; }
   history.replaceState(history.state, '', location.pathname + location.search);
-  const w = huidige(), oud = staat.terugNaar || (w && { code: S.naarCode(net, w.basis || w), via: w.via || [], km: w.lengte });
+  const w = huidige(), oud = staat.terugNaar || (w && { code: S.naarCode(net, w.basis || w), via: viaUit(w.via || []), km: w.lengte });
   if (!await openCode(code)) return;
   staat.terugNaar = oud;
   bewaar();
   toonLijst();
-  toost(`Gedeelde wandeling van ${km(huidige().lengte)} km.`, 6000);
+  toost(`Gedeelde wandeling van ${km(huidige()?.lengte || 0)} km.`, 6000);
 }
 
 // ---------- Tijdelijke belevingswandelingen ----------
@@ -903,7 +1108,7 @@ if (window.claude?.use) {
   window.claude.use('downloads').then((d) => {
     if (!d) return;
     opslaan = (filename, data) => d.save({ filename, data });
-    if (net) { toonLijst(); toonLog(); }
+    if (kaart) { toonLijst(); toonLog(); }
   }).catch(() => {});
 }
 
@@ -941,7 +1146,7 @@ function toonCaches(fout) {
     $('kaartbestand').firstChild.style.display = n ? 'none' : '';
   }
   $('uitlegexport').hidden = $('uitlegandere').hidden = !!n;
-  $('bestandtekst').textContent = n ? 'Nieuw bestand kiezen' : 'Cachebestand kiezen';
+  $('bestandtekst').textContent = n ? 'Caches toevoegen' : 'Cachebestand kiezen';
   $('wis').hidden = !n;
   $('margevak').hidden = $('filtervak').hidden = !n;
   toonLog();
@@ -980,7 +1185,7 @@ function leesUitleg(html) {
 
 const link = (tekst, url, className = '') => el('a', { href: url, target: '_blank', rel: 'noopener noreferrer', textContent: tekst, className });
 const alsUitleg = (delen) => el('p', { className: 'uitleg' }, ...delen.map((d) => (typeof d === 'string' ? d : link(d[0], d[1]))));
-const alsGraden = ([x, y]) => [['N', y], ['E', x]].map(([r, g]) => `${r} ${Math.floor(g)}° ${((g % 1) * 60).toFixed(3).padStart(6, '0')}`).join(' ');
+const alsGraden = ([x, y]) => [[y < 0 ? 'S' : 'N', Math.abs(y)], [x < 0 ? 'W' : 'E', Math.abs(x)]].map(([r, g]) => `${r} ${Math.floor(g)}° ${((g % 1) * 60).toFixed(3).padStart(6, '0')}`).join(' ');
 
 function kijker() {
   const i = el('i');
@@ -1200,29 +1405,29 @@ async function verwerk(bestand, naam) {
     toonCaches(`${naam} is geen leesbaar GPX-bestand (${Math.ceil(bytes.length / 1024)} kB). Exporteer je caches opnieuw als GPX.`);
     return;
   }
-  const { caches, weg, totaal } = gelezen;
+  const { caches, weg, wegCodes, totaal } = gelezen;
   if (!totaal) { toonCaches(`In ${naam} staan geen geocaches.`); return; }
-  const [w, z, oost, n] = regio;
-  const open = caches.filter((c) => !c.gevonden);
-  const streek = open.filter(({ punt: [x, y] }) => x >= w && x <= oost && y >= z && y <= n);
-  const nieuw = streek.filter((c) => !staat.verborgen[c.code]);
+  const open = caches.filter((c) => !c.gevonden), nieuw = open.filter((c) => !staat.verborgen[c.code]);
   const redenen = [
-    ['al gevonden volgens je bestand', caches.length - open.length], ['buiten de Westkust', open.length - streek.length], ['door jou verborgen', streek.length - nieuw.length], ...Object.entries(weg).sort((a, b) => b[1] - a[1]),
+    ['al gevonden volgens je bestand', caches.length - open.length], ['door jou verborgen', open.length - nieuw.length], ...Object.entries(weg).sort((a, b) => b[1] - a[1]),
   ].filter(([, k]) => k).map(([t, k]) => `${k} ${t}`).join(', ');
   if (!nieuw.length) {
-    toonCaches(`${naam} is gelezen, maar er blijven geen caches over voor deze kaart. Gelezen: ${totaal}. Weggelaten: ${redenen}.${staat.caches.length ? ' Je vorige caches blijven staan.' : ''}`);
+    toonCaches(`${naam} is gelezen, maar er blijven geen caches over. Gelezen: ${totaal}. Weggelaten: ${redenen}.${staat.caches.length ? ' Je vorige caches blijven staan.' : ''}`);
     return;
   }
-  staat.caches = nieuw.map(metOplossing).map((c) => (c.soort === 'doosje' ? { ...c, uitleg: c.uitleg && kortUitleg(leesUitleg(c.uitleg)) } : {
+  // Wat al op de kaart stond, blijft: zo bouw je streek per streek op. Wat in het bestand staat, vervangt de oude versie.
+  const vers = new Set([...caches.map((c) => c.code), ...wegCodes]), rest = [...staat.caches, ...staat.apart].filter((c) => !vers.has(c.code));
+  staat.caches = [...rest, ...nieuw.map(metOplossing).map((c) => (c.soort === 'doosje' ? { ...c, uitleg: c.uitleg && kortUitleg(leesUitleg(c.uitleg)) } : {
     ...c,
     ...(c.uitleg !== undefined ? { uitleg: leesUitleg(c.uitleg), stappen: c.stappen.map((s) => ({ ...s, uitleg: leesUitleg(s.uitleg) })) } : {}),
-  }));
+  }))];
   staat.apart = [];
   filter();
-  staat.overgeslagen = ` In het bestand stonden er ${totaal}.${redenen ? ` Weggelaten: ${redenen}.` : ''}`;
+  staat.overgeslagen = ` In je laatste bestand stonden er ${totaal}.${redenen ? ` Weggelaten: ${redenen}.` : ''}${rest.length ? ` ${rest.length} van eerder bleven staan.` : ''}`;
   zoek({ inBeeld: false, vorige: lijst[gekozen]?.via ? lijst[gekozen] : null }); // wat je zelf uitbreidde, blijft staan
-  // Laat meteen alle caches zien, ook als ze niet langs de gekozen wandeling liggen.
-  kaart.fitBounds(L.latLngBounds(nieuw.map(({ punt: [x, y] }) => [y, x])), { padding: [40, 40], maxZoom: 16, animate: false });
+  // Laat meteen de caches zien, ook als ze niet langs de gekozen wandeling liggen: die in de buurt van je start, of anders allemaal.
+  const hier = staat.van === null ? [] : nieuw.filter((c) => S.afstand(c.punt, net.knopen[staat.van].punt) < 6000);
+  kaart.fitBounds(L.latLngBounds((hier.length ? hier : nieuw).map(({ punt: [x, y] }) => [y, x])), { padding: [40, 40], maxZoom: 16, animate: false });
 }
 
 // ---------- Locatie ----------
@@ -1319,23 +1524,29 @@ async function verfijn(oud) {
 }
 
 /** Berekent op dit toestel de weg van je plek naar het wandelnetwerk en begint daar. */
-async function startHier() {
+async function startHier(overPad = false) {
+  const opnieuw = overPad === true;
   const knop = $('hier'), zeg = (t) => { $('tip').textContent = t; };
   knop.disabled = true;
   zeg('Je locatie wordt gezocht…');
   const begin = Date.now();
-  haalStraten().catch(() => {}); // intussen al laden
   try {
     await vraagLocatie();
     // Heel ruw? Geef gps nog even. Anders meteen tonen en daarna verfijnen.
     const { punt, vaag } = await wachtOp((l) => l.vaag <= 1500, 8000);
-    const { meter } = S.dichtsteKnoop(net, punt);
-    if (meter > 5000 + vaag) { noteer('Start hier: buiten de kaart'); zeg(`Je bent ongeveer ${ver(meter)} van het dichtstbijzijnde knooppunt. Schatpad werkt alleen van De Panne tot Nieuwpoort. Kies zelf een start.`); return; }
     if (vaag > 1500) { noteer(`Start hier: te onnauwkeurig, ${Math.round(vaag)} m`); zeg(`Je locatie is maar op ${ver(vaag)} juist. Geef je browser je precieze locatie of zet gps aan, en probeer opnieuw.`); return; }
-    await haalStraten();
+    zeg('Wandelingen in je buurt laden…');
+    const begonnen = opnieuw ? await maakPaden(punt) : await startBij(punt);
+    if (begonnen === null) { noteer('Start hier: geen paden'); zeg('Schatpad kent geen paden in je buurt. Kies zelf een plek op de kaart.'); return; }
+    await stratenRond(punt, begonnen);
     const wegen = S.wegenVanaf(straten, net, punt);
     if (wegen.totStraat > 500) { noteer('Start hier: te ver van een straat'); zeg('Er loopt geen bekende straat of pad in je buurt. Kies zelf een start.'); return; }
-    staat.van = wegen.meter.reduce((p, m, i, rij) => (m < rij[p] ? i : p), 0);
+    const straat = net.knopen[begonnen].straat, best = wegen.meter.reduce((p, m, i, rij) => (!!net.knopen[i].straat === !!straat && m < (rij[p] ?? Infinity) ? i : p), -1);
+    if ((best < 0 || wegen.meter[best] > 4000) && !opnieuw && !straat) { // het netwerk ligt wel dichtbij, maar te voet is het ver om
+      if (await maakPaden(punt) !== null) { knop.disabled = false; await startHier(true); return; }
+    }
+    if (best < 0) { noteer('Start hier: geen weg naar het netwerk'); zeg('Schatpad vindt geen weg te voet naar een wandeling in de buurt. Kies zelf een start.'); return; }
+    staat.van = best;
     if (staat.naar === staat.van) staat.naar = null;
     zetPlek({ wegen, vaag: vaag > 100 ? vaag : 0, vaagEcht: vaag, punt, op: Date.now() });
     zoek();
@@ -1343,7 +1554,7 @@ async function startHier() {
     noteer(`Start hier na ${((Date.now() - begin) / 1000).toFixed(1)} s: ${lijst[0] ? `${lijst[0].aanloop} m tot de wandeling` : 'geen wandeling'}, locatie op ${Math.round(vaag)} m juist`);
   } catch (e) {
     noteer(`Start hier mislukt: ${e.message}`);
-    zeg(straten || !laatste ? 'Je locatie is niet beschikbaar. Kijk of je browser ze mag gebruiken.' : 'De weg kon niet berekend worden. Kijk of je internet hebt en probeer opnieuw.');
+    zeg(!laatste || /geweigerd|signaal|lang/.test(e.message) ? 'Je locatie is niet beschikbaar. Kijk of je browser ze mag gebruiken.' : 'De weg kon niet berekend worden. Kijk of je internet hebt en probeer opnieuw.');
   } finally { knop.disabled = false; }
 }
 
@@ -1353,10 +1564,8 @@ async function metLocatie(knop, melding, doe) {
   try {
     const p = await vraagLocatie(600000);
     clearTimeout(wacht);
-    const { knoop, meter } = S.dichtsteKnoop(net, p);
-    noteer(`Locatie na ${((Date.now() - begin) / 1000).toFixed(1)} s, op ${Math.round(laatste.vaag)} m juist, ${meter > 5000 ? 'buiten' : 'binnen'} de kaart`);
-    if (meter > 5000) melding('Je bent te ver van de Westkust om op deze kaart te staan.');
-    else { melding(''); doe(p, knoop); }
+    noteer(`Locatie na ${((Date.now() - begin) / 1000).toFixed(1)} s, op ${Math.round(laatste.vaag)} m juist`);
+    melding(''); doe(p);
   } catch (e) { clearTimeout(wacht); noteer(`Locatie niet gekregen${e?.message ? `: ${e.message}` : ''}`); melding('Je locatie is niet beschikbaar. Kijk of je browser ze mag gebruiken.'); }
   knop.disabled = false;
 }
@@ -1457,6 +1666,9 @@ function startWandeling(verder = null) {
   houdSchermAan();
   clearTimeout(rustKlok);
   vraagLocatie().catch(() => {});
+  $('zoekhier').hidden = true;
+  // Leg de kaart van de hele wandeling klaar, voor als je onderweg geen internet hebt.
+  T.tegelsVoor(omhels(S.lijnVan(net, huidige()), 300)).slice(0, 80).forEach(([x, y]) => T.haalTegel(T.DIEPST, x, y).catch(() => {}));
   noteer(verder ? 'Wandeling hervat' : 'Wandeling gestart');
 }
 
@@ -1526,6 +1738,7 @@ function toonOnderweg(melding = '') {
   $('owrest').textContent = klaar ? `${km(gewandeld)} km gewandeld${gevonden ? `, ${tel(gevonden, 'cache', 'caches')} gevonden` : ''}`
     : !stand ? `Wandeling van ${km(route.lengte)} km` : !op ? 'tot je wandeling, in vogelvlucht'
       : `tot ${nr ? `knooppunt ${nr}` : eigen !== undefined ? 'de cache' : 'de splitsing zonder nummer'}. Nog ${km(Math.max(0, route.lengte - gelopen))} km.`;
+  if (op && !klaar && net.knopen[doel.i].straat) { $('owafstand').textContent = ver(Math.max(0, route.lengte - gelopen)); $('owrest').textContent = 'te gaan. Volg de rode lijn, er staan geen bordjes.'; }
   const van = op && buiten >= 3, weg = !klaar && stand && laatste && (van || !op) && stand.terugpunt ? S.richting(laatste.punt, stand.terugpunt) : null;
   if (weg) {
     const pijl = el('span', { textContent: '↑' });
@@ -1615,29 +1828,8 @@ async function toonRapport() {
 async function start() {
   noteer('Schatpad geopend');
   $('rapport').addEventListener('click', toonRapport);
-  let data;
-  try {
-    const [netwerk, k, plekken, hoogtes] = await Promise.all([haal('data/netwerk.json'), haal('data/kaart.json'), haal('data/plekken.json').catch(() => null), haal('data/hoogtes.json').catch(() => null)]); // zonder plekken en hoogtes werkt de rest ook
-    net = S.maakNetwerk(netwerk); S.metPlekken(net, plekken); S.metHoogtes(net, hoogtes); data = k;
-    belevingen = (await haal('data/belevingen.json').catch(() => [])).filter((b) => /^https:\/\//.test(b.url));
-  } catch (e) {
-    noteer(`FOUT bij laden: ${e.message}`);
-    $('lijstkop').textContent = 'De kaart kon niet geladen worden. Herlaad de pagina.';
-    return;
-  }
-  $('datum').textContent = new Date(`${net.datum}T12:00`).toLocaleDateString('nl-BE', { day: 'numeric', month: 'long', year: 'numeric' });
-  tramhaltes = data.haltes.map(([naam, x, y]) => ({ naam, punt: [x, y] }));
-  const gezien = new Set();
-  for (const [naam, x, y] of data.haltes) {
-    const { knoop, meter } = S.dichtsteKnoop(net, [x, y]);
-    if (meter > 800 || gezien.has(knoop)) continue;
-    gezien.add(knoop);
-    haltes.push({ naam, knoop, meter });
-  }
-  const geldig = (i) => Number.isInteger(i) && net.knopen[i]?.buren.length;
-  if (!geldig(staat.van)) staat.van = haltes.find((h) => h.naam === 'Koksijde Ster der Zee')?.knoop ?? haltes[0].knoop;
-  if (!geldig(staat.naar)) staat.naar = null;
-
+  belevingen = (await haal('data/belevingen.json').catch(() => [])).filter((b) => /^https:\/\//.test(b.url));
+  await vanOudeVersie();
   $('meeste').addEventListener('click', zoekBesten);
   for (const r of document.querySelectorAll('[name=soort]')) {
     r.checked = r.value === staat.soort;
@@ -1696,34 +1888,85 @@ async function start() {
   });
   $('keuze').addEventListener('submit', (e) => e.preventDefault());
 
-  tekenKaart(data);
+  const thuis = Array.isArray(start0.van) ? start0.van : null;
+  tekenKaart(thuis || OVERZICHT, thuis ? 13 : 7);
   cacheKnop();
+  $('zoekhier').addEventListener('click', zoekHier);
+  $('overpaden').addEventListener('click', async () => {
+    const i = await maakPaden(net.knopen[staat.van].punt).catch(() => undefined);
+    if (i === undefined) toost('De paden konden niet geladen worden. Kijk of je internet hebt.', 8000); else if (i === null) toost('Ook over gewone paden vindt Schatpad hier niets.', 8000); else zetPunt('van', i);
+  });
+  $('nogstart').hidden = !!thuis;
+  try { await laad(thuis ? rondom(thuis, bereikVan()) : [0, 0, 0, 0]); } catch (e) {
+    noteer(`FOUT bij laden: ${e.message}`);
+    toost('De wandelroutes konden niet geladen worden. Kijk of je internet hebt.', 12000, () => location.reload(), 'Opnieuw');
+  }
   if (magLocatie) { locatieKnoppen(); knoppenOnderweg(); warmLocatieOp(); document.addEventListener('visibilitychange', () => { if (document.hidden && !onderweg) stopVolgen(); else if (wachtend.length) zoekLocatie(); else warmLocatieOp(); }); }
   const opnieuw = () => kleurKaart();
   matchMedia('(prefers-color-scheme: dark)').addEventListener('change', opnieuw);
   new MutationObserver(opnieuw).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+  // Welke knoop je de vorige keer koos, of het pad als daar geen bewegwijzerde route lag.
+  for (const id of ['van', 'naar']) {
+    if (!Array.isArray(start0[id])) continue;
+    let { knoop, meter } = S.dichtsteKnoop(net, start0[id]);
+    if (id === 'van' && !(meter < 500)) { await maakPaden(start0[id]).catch(() => null); ({ knoop, meter } = S.dichtsteKnoop(net, start0[id])); }
+    staat[id] = meter < 500 ? knoop : null;
+  }
   const plek = lees(EIGENPLEK, sessionStorage); // na herladen, zolang de app niet gesloten was
   if (plek && Date.now() - plek.op < 4 * 3600e3) {
     try {
-      await haalStraten();
+      await stratenRond(plek.punt, staat.van);
       aanloop = { ...plek, wegen: S.wegenVanaf(straten, net, plek.punt) };
     } catch { /* dan zonder de weg erheen */ }
   }
   if (nietOplosbaar) toost(`${nietOplosbaar === 1 ? 'Eén Mystery is' : `${nietOplosbaar} Mystery's zijn`} van de kaart gehaald: die vragen een puzzel of voorkennis.`, 12000);
-  let vorige = lees(KEUZE);
-  const past = Array.isArray(vorige?.knopen) && (staat.soort === 'ab' ? vorige.knopen[0] === staat.van && vorige.knopen.at(-1) === staat.naar : vorige.knopen[0] === vorige.knopen.at(-1));
-  if (past && vorige.via?.length) {
+  const keuze = lees(KEUZE);
+  let vorige = keuze?.code ? await vindCode(keuze.code).catch(() => null) : null;
+  const past = vorige && staat.van !== null && (staat.soort === 'ab' ? vorige.knopen[0] === staat.van && vorige.knopen.at(-1) === staat.naar : vorige.knopen[0] === vorige.knopen.at(-1));
+  if (past && keuze.via?.length) {
     try {
-      if (vorige.via.some((v) => v.code !== undefined)) await haalStraten();
-      vorige = S.metVia(net, straten, vorige, vorige.via, verlies()) || vorige;
+      const via = viaIn(keuze.via);
+      if (viaPunten(via).length) await haalStraten(viaPunten(via), vorige);
+      vorige = S.metVia(net, straten, vorige, via, verlies()) || vorige;
     } catch { /* dan het voorstel zonder je toevoegingen */ }
   }
-  zoek({ vorige: past ? { ...vorige, via: vorige.via?.length && vorige.basis ? vorige.via : undefined } : null });
+  zoek({ inBeeld: staat.van !== null, vorige: past ? vorige : null });
   const bezig = lees(ONDERWEG);
   if (magLocatie && past && Date.now() - bezig?.begonnen < 8 * 3600e3) startWandeling(bezig);
   await openLink();
   addEventListener('hashchange', openLink);
   if (alsApp) await ontvangGedeeld();
+  if (magLocatie && !onderweg && !bezig) naarOmgeving();
+}
+
+const OVERZICHT = [4.7, 50.8]; // waar de kaart opent zolang Schatpad niet weet waar je bent
+
+/** Mag Schatpad je locatie gebruiken en ben je ergens anders dan de vorige keer, dan begint het waar je nu bent. */
+async function naarOmgeving() {
+  const oud = staat.van === null ? null : net.knopen[staat.van].punt;
+  try {
+    if ((await navigator.permissions.query({ name: 'geolocation' })).state !== 'granted') return;
+    if (oud && Date.now() - (start0.op || 0) < 6 * 3600e3) return; // je was net nog bezig
+    const tot = Date.now() + 15000;
+    while (!laatste && Date.now() < tot) await new Promise((r) => { setTimeout(r, 300); });
+    if (!laatste || onderweg || (staat.van === null ? null : net.knopen[staat.van].punt) !== oud) return;
+    if (oud && S.afstand(oud, laatste.punt) < 15000) return;
+    noteer('Andere streek dan de vorige keer');
+    await startHier();
+  } catch { /* dan kies je zelf */ }
+}
+
+/** Tot versie .25 bewaarde Schatpad nummers van het netwerk aan de Westkust. Die worden één keer omgezet naar plaatsen. */
+async function vanOudeVersie() {
+  const keuze = lees(KEUZE);
+  if (!Number.isInteger(start0.van) && !Array.isArray(keuze?.knopen)) return;
+  try {
+    const oud = S.maakNetwerk(await haal('data/netwerk.json'));
+    for (const id of ['van', 'naar']) start0[id] = oud.knopen[start0[id]]?.punt ?? null;
+    if (Array.isArray(keuze?.knopen)) schrijf(KEUZE, { code: S.naarCode(oud, keuze), via: (keuze.via || []).map((v) => (v.knoop === undefined ? v : { bij: oud.knopen[v.knoop]?.punt, op: v.op })) });
+    const terugNaar = staat.terugNaar;
+    if (terugNaar?.via) terugNaar.via = terugNaar.via.map((v) => (v.knoop === undefined ? v : { bij: oud.knopen[v.knoop]?.punt, op: v.op }));
+  } catch { start0.van = null; start0.naar = null; }
 }
 
 // ---------- Als app op je telefoon ----------

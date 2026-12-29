@@ -98,7 +98,9 @@ test('coördinaten invullen', () => {
   const p = S.leesPlek('N 51° 06.120 E 002° 39.600');
   assert.ok(Math.abs(p[0] - 2.66) < 1e-9 && Math.abs(p[1] - 51.102) < 1e-9);
   assert.deepEqual(S.leesPlek('51,102 2,66'), [2.66, 51.102]);
-  for (const fout of ['', 'N 51° 06.', 'N 51 0A.123 E 2 39.456', '2.66 51.102']) assert.equal(S.leesPlek(fout), null);
+  for (const fout of ['', 'N 51° 06.', 'N 51 0A.123 E 2 39.456', '95.5 2.66', 'N 51 E 2']) assert.equal(S.leesPlek(fout), null);
+  assert.deepEqual(S.leesPlek('S 33° 30.0 W 070° 15.0'), [-70.25, -33.5]);
+  assert.deepEqual(S.leesPlek('-33.5, -70.25'), [-70.25, -33.5]);
 });
 
 test('een ander bestand geeft een fout', () => {
@@ -381,4 +383,41 @@ test('kent de hoogte van het hele netwerk en van een omweg', () => {
   assert.equal(h[0][0], 0);
   assert.ok(Math.abs(h.at(-1)[0] - wegen.afstand(k)) < 20);
   assert.ok(h.every(([l], i) => !i || l >= h[i - 1][0] - 1));
+});
+
+// ---------- Overal ter wereld ----------
+
+import * as T from '../tegels.js';
+
+const lus = (x, y) => ({ v: 1, bron: 'osm', knopen: [[x, y, '1'], [x + 0.02, y, '2'], [x + 0.02, y + 0.01, 0]], plekken: [['uitzicht', x + 0.01, y + 0.0001, 'Top', 'n1']], haltes: [['Station', x, y, 'trein']], routes: [['Rondje Test', '', 'lwn', '']],
+  trajecten: [[0, 1, 1500, 50, 50, 0, [Math.round(x * 1e5), Math.round(y * 1e5), 2000, 0], [100, 200], [0]], [1, 2, 1100, 50, 50, 0, [Math.round((x + 0.02) * 1e5), Math.round(y * 1e5), 0, 1000], [200, 300], [0]], [2, 0, 1900, 50, 50, 0, [Math.round((x + 0.02) * 1e5), Math.round((y + 0.01) * 1e5), -2000, -1000], [300, 100], []]] });
+
+test('een netwerk groeit per vak, en een code werkt overal', () => {
+  for (const [x, y] of [[-70.25, -33.51], [151.2, -33.9], [23.76, 61.5], [2.63, 51.11]]) {
+    const n = S.leegNetwerk();
+    S.voegVakToe(n, lus(x, y));
+    const [w] = S.rondjes(n, 0, 3000, 5000), code = S.naarCode(n, w);
+    assert.equal(w.lengte, 4500);
+    assert.deepEqual(S.routesVan(n, w).map((r) => r.naam), ['Rondje Test']);
+    assert.equal(S.karakter(n, w).uitzicht, 1);
+    S.voegVakToe(n, { ...lus(x + 0.02, y), plekken: [] }); // deelt een knoop met het eerste vak
+    assert.equal(n.knopen.length, 5);
+    assert.equal(S.uitCode(n, code).sleutel, w.sleutel);
+    const [px, py] = S.plaatsenVan(code)[0], [kx, ky] = n.knopen[w.knopen[0]].punt;
+    assert.ok(Math.abs(px - kx) < 1e-4 && Math.abs(py - ky) < 1e-4);
+  }
+});
+
+test('straten uit een kaarttegel: een kruising telt, een brug niet, en doodlopende stukken vallen weg', () => {
+  const lijn = (p, extra = {}) => ({ soort: 2, class: 'path', lijnen: [p], ...extra });
+  const vierkant = [[500, 500], [2500, 500], [2500, 2500], [500, 2500], [500, 500]];
+  const maak = (extra) => T.stratenUit([[8296, 5480, { transportation: { omvang: 4096, delen: [lijn(vierkant), lijn([[1500, 100], [1500, 3000]], extra)] } }]], null);
+  const los = maak({ brunnel: 'bridge' }), vast = maak();
+  assert.ok(vast.buren.filter((b) => b.length === 4).length === 2);
+  assert.ok(los.buren.every((b) => b.length < 3));
+  const n = S.leegNetwerk();
+  S.voegPadenToe(n, vast, () => true);
+  assert.equal(n.knopen.length, 2);
+  assert.equal(n.trajecten.length, 3);
+  assert.ok(n.trajecten.every((t) => t.natuur === 100));
 });

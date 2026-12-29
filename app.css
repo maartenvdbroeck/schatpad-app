@@ -41,7 +41,7 @@ main { padding: 12px max(16px, env(safe-area-inset-left, 0px)) 40px; display: gr
 
 h1 { margin: 0; font-size: 28px; line-height: 1.05; letter-spacing: -.02em; }
 h2 { margin: 0 0 8px; font-size: 20px; line-height: 1.2; }
-header p, .tip, #cachestand, footer p { margin: 4px 0 0; color: var(--zacht); }
+.tip, #cachestand, footer p { margin: 4px 0 0; color: var(--zacht); }
 footer { font-size: 14px; border-top: 1px solid var(--lijn); padding-top: 12px; }
 a { color: inherit; }
 
@@ -111,6 +111,8 @@ ol { list-style: none; margin: 0; padding: 0; }
 .detail .uitleg { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 0 0 10px; font-size: 14px; color: var(--zacht); }
 .uitleg i { display: inline-block; width: 18px; height: 8px; border-radius: 3px; margin-right: 6px; }
 .wolk span { display: block; }
+.wolk button { margin-top: 8px; }
+#zoekhier { position: sticky; top: calc(44dvh - 76px); z-index: 3; display: block; margin: -76px auto 32px; box-shadow: 0 2px 8px #0004; }
 .wolk .leaflet-popup-content { margin: 10px 14px; font: 15px/1.4 inherit; }
 .haltes { margin: 0 0 12px; display: grid; gap: 6px; }
 .haltes li { display: grid; grid-template-columns: 32px 1fr; gap: 10px; align-items: center; }
@@ -195,7 +197,7 @@ summary { min-height: 32px; cursor: pointer; font-size: 14px; display: list-item
 #keuzevak { width: 100%; }
 #keuzevak summary { display: flex; justify-content: space-between; align-items: center; gap: 12px; min-height: 52px; padding: 6px 12px; border: 2px solid var(--inkt); border-radius: 6px; font-size: 16px; line-height: 1.3; list-style: none; }
 #keuzevak summary::-webkit-details-marker { display: none; }
-#keuzevak summary b { text-decoration: underline; text-underline-offset: 3px; }
+#keuzevak summary b { flex: none; text-decoration: underline; text-underline-offset: 3px; }
 #keuzevak[open] summary b { font-size: 0; }
 #keuzevak[open] summary b::after { content: "Klaar"; font-size: 16px; }
 summary:focus-visible { outline: 3px solid var(--route); outline-offset: 2px; }
