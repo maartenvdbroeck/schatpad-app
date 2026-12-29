@@ -43,8 +43,29 @@
     </fieldset>
   </form>
 
-  <section id="cachevak" aria-labelledby="cachekop">
-    <h2 id="cachekop">Geocaches</h2>
+  <section id="beleefvak" aria-labelledby="beleefkop" hidden>
+    <h2 id="beleefkop">Nu te beleven</h2>
+    <ol id="belevingen"></ol>
+  </section>
+
+  <section aria-labelledby="lijstkop">
+    <h2 id="lijstkop" aria-live="polite">Wandelingen</h2>
+    <p class="zacht" id="nogleeg" hidden>Met de knop Caches op de kaart voeg je je geocaches toe.</p>
+    <ol id="lijst"></ol>
+    <button type="button" id="meer" hidden>Toon meer wandelingen</button>
+  </section>
+
+  <footer>
+    <p>Werkt er iets niet?</p>
+    <button type="button" id="rapport">Debugrapport maken</button>
+    <p>Testversie. Volg onderweg altijd de bordjes. De tijd is berekend op 4 km per uur, zonder zoeken. Natuur en onverhard zijn schattingen.</p>
+    <p>Wandelnetwerk: Toerisme Vlaanderen en Westtoer, <span id="datum"></span>. Kaart: © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap-bijdragers</a>, <a href="https://overturemaps.org">Overture Maps Foundation</a>.</p>
+  </footer>
+</main>
+<div id="toost" role="status"></div>
+<dialog id="cachevak" class="blad" aria-labelledby="cachekop">
+  <div class="venster">
+    <div class="vensterkop"><h2 id="cachekop">Geocaches</h2><button type="button" id="cachesluit">Sluiten</button></div>
     <p id="cachestand" role="status"></p>
     <div class="rij">
       <label class="knop" for="bestand"><span id="bestandtekst">Cachebestand kiezen</span><input type="file" id="bestand"></label>
@@ -72,28 +93,9 @@
       <p class="zacht">Je logboek staat alleen in deze browser, niet op Geocaching.com. Bewaar af en toe een kopie. Kies die kopie hierboven als bestand om ze terug te zetten.</p>
       <div class="rij"><button type="button" id="logbewaar">Kopie bewaren</button><span id="logmelding" role="status"></span></div>
     </details>
-  </section>
-
-  <section id="beleefvak" aria-labelledby="beleefkop" hidden>
-    <h2 id="beleefkop">Nu te beleven</h2>
-    <ol id="belevingen"></ol>
-  </section>
-
-  <section aria-labelledby="lijstkop">
-    <h2 id="lijstkop" aria-live="polite">Wandelingen</h2>
-    <ol id="lijst"></ol>
-    <button type="button" id="meer" hidden>Toon meer wandelingen</button>
-  </section>
-
-  <footer>
-    <p>Werkt er iets niet?</p>
-    <button type="button" id="rapport">Debugrapport maken</button>
-    <p>Testversie. Volg onderweg altijd de bordjes. De tijd is berekend op 4 km per uur, zonder zoeken. Natuur en onverhard zijn schattingen.</p>
-    <p>Wandelnetwerk: Toerisme Vlaanderen en Westtoer, <span id="datum"></span>. Kaart: © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap-bijdragers</a>, <a href="https://overturemaps.org">Overture Maps Foundation</a>.</p>
-  </footer>
-</main>
-<div id="toost" role="status"></div>
-<dialog id="cachevenster" aria-labelledby="cachenaam">
+  </div>
+</dialog>
+<dialog id="cachevenster" class="blad" aria-labelledby="cachenaam">
   <div class="venster">
     <div class="vensterkop"><h2 id="cachenaam"></h2><button type="button" id="sluit">Sluiten</button></div>
     <div id="cacheinhoud"></div>

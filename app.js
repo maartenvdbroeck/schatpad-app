@@ -320,7 +320,13 @@ function toonCaches(fout) {
   $('cachestand').textContent = fout || (n
     ? `Op de kaart: ${samen([tel(per('doosje'), 'gewone cache', 'gewone caches'), tel(per('challenge'), 'challenge', 'challenges'), tel(per('multi'), 'korte Multi', "korte Multi's"), tel(per('mystery'), 'Mystery', "Mystery's"), tel(per('uitzicht'), 'uitzichtpunt', 'uitzichtpunten')])}.${staat.overgeslagen || ''}${oud ? ' Kies je bestand opnieuw om ook uitzichtpunten en caches met een opdracht te zien.' : ''}`
     : 'Voeg je eigen geocaches toe met een GPX-bestand uit c:geo of een andere app, dan kiest Schatpad de wandeling met de meeste caches. Het bestand blijft op dit toestel.');
-  $('cachevak').classList.toggle('leeg', !n);
+  $('nogleeg').hidden = !!n;
+  if (fout) toost(fout, 12000); // de Geocaches staan in een apart venster
+  const echt = n - per('uitzicht');
+  if ($('kaartbestand')) {
+    $('kaartbestand').lastChild.textContent = tel(echt, 'cache', 'caches') || 'Caches';
+    $('kaartbestand').firstChild.style.display = n ? 'none' : '';
+  }
   $('uitlegexport').hidden = $('uitlegandere').hidden = !!n;
   $('bestandtekst').textContent = n ? 'Nieuw bestand kiezen' : 'Cachebestand kiezen';
   $('wis').hidden = !n;
@@ -464,6 +470,7 @@ function toost(tekst, duur) {
 
 async function importeer(bestand) {
   const naam = `"${bestand.name}"`;
+  $('cachevak').close(); // zo zie je de kaart en de melding
   $('cachestand').className = '';
   $('cachestand').textContent = `${naam} wordt gelezen…`;
   toost('Je bestand wordt gelezen…', 0);
@@ -477,7 +484,7 @@ async function importeer(bestand) {
   noteer(`Import: ${staat.import}`);
   bewaar();
   const fout = $('cachestand').className === 'fout';
-  toost(fout ? $('cachestand').textContent : `Gelukt: ${staat.caches.length} plekken op de kaart.`, fout ? 12000 : 5000);
+  toost(fout ? $('cachestand').textContent : /\.json$/i.test(bestand.name) ? 'Gelukt: je logboek staat terug.' : `Gelukt: ${staat.caches.length} plekken op de kaart.`, fout ? 12000 : 5000);
 }
 
 async function verwerk(bestand, naam) {
@@ -615,13 +622,15 @@ async function metLocatie(knop, melding, doe) {
   knop.disabled = false;
 }
 
-/** Knop op de kaart die meteen de bestandskiezer opent; altijd in beeld. */
+/** Knop op de kaart die het venster met je geocaches opent; altijd in beeld. */
 function cacheKnop() {
   const Caches = L.Control.extend({
     options: { position: 'topleft' },
     onAdd() {
-      const knop = el('label', { htmlFor: 'bestand', id: 'kaartbestand', className: 'knop', title: 'Cachebestand kiezen' });
-      knop.innerHTML = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.6" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Caches';
+      const knop = el('button', { type: 'button', id: 'kaartbestand', title: 'Je geocaches' });
+      knop.innerHTML = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.6" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>';
+      knop.append('Caches');
+      knop.addEventListener('click', () => { $('cachevak').showModal(); $('cachevak').scrollTop = 0; });
       L.DomEvent.disableClickPropagation(knop);
       return knop;
     },
@@ -734,8 +743,10 @@ async function start() {
   $('meer').addEventListener('click', () => { getoond += 12; toonLijst(); });
   addEventListener('dragover', (e) => e.preventDefault());
   addEventListener('drop', (e) => { e.preventDefault(); const f = e.dataTransfer.files[0]; if (f) importeer(f); });
-  $('sluit').addEventListener('click', () => $('cachevenster').close());
-  $('cachevenster').addEventListener('click', (e) => { if (e.target === $('cachevenster')) $('cachevenster').close(); });
+  for (const [v, knop] of [['cachevenster', 'sluit'], ['cachevak', 'cachesluit']]) {
+    $(knop).addEventListener('click', () => $(v).close());
+    $(v).addEventListener('click', (e) => { if (e.target === $(v)) $(v).close(); }); // naast het venster tikken sluit het ook
+  }
   $('logbewaar').addEventListener('click', async () => {
     try { await opslaan('schatpad-logboek.json', JSON.stringify({ schatpadLogboek: staat.log }, null, 1)); $('logmelding').textContent = ''; }
     catch { $('logmelding').textContent = 'Het logboek is niet bewaard.'; }
@@ -771,7 +782,7 @@ async function ontvangGedeeld() {
     const naam = decodeURIComponent(r.headers.get('x-naam') || 'gedeeld.gpx');
     await importeer(new File([await r.blob()], naam));
     await la.delete('bestand');
-  } catch (e) { noteer(`FOUT bij delen: ${e.message}`); toonCaches('Het gedeelde bestand kwam niet aan. Kies het hieronder zelf.'); }
+  } catch (e) { noteer(`FOUT bij delen: ${e.message}`); toonCaches('Het gedeelde bestand kwam niet aan. Kies het zelf met de knop Caches.'); }
 }
 
 start();
