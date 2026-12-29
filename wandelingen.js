@@ -1041,20 +1041,35 @@ const isKort = (c, stappen) => {
 const isBonus = (naam, kenmerken, tekst) => kenmerken.includes('bonus cache') || /\bbonus\b|adventure lab|labcache/i.test(naam)
   || /waarden? nodig uit|waarde[ns] .{0,20}uit de .{0,20}caches|for the final offensive|eindoffensief/i.test(tekst);
 
-const VRAAG = /hoeveel|\btel (het|de|alle)\b|\bnoteer\b|\bneem (het|de)\b|welke?( \w+)? (nummer|getal|jaar|jaartal|letter|cijfer|datum|woord|naam|kleur)|how many|\bcount\b|(what|which)( is the)? (number|year|date|letter|word|name|colou?r)|combien|compte[rz]|quel(le)?s? (est |sont )?(le |la |l')?(num[ée]ro|nombre|ann[ée]e|date|lettre|chiffre|mot|nom|couleur)|wie ?viele?|welche[srn]? (zahl|nummer|jahr|buchstabe)/i;
-const DING = /\b(info)?bord(en|je|jes)?\b|\bpa(al|len|altje)\b|verlichting|gedenk|plaquette|plakkaat|standbeeld|monument|\bkerk|kapel|\bbank(en|je|jes)?\b|\btrap|grafst|ingang|gevel|\bdeur|hekken|raam|ramen|\bbrug|\bsigns?\b|information board|plaque|statue|\bbench|\bsteps\b|\bdoor\b|church|chapel|\bstone|lamp ?post|bridge|panneau|poteau|\bbancs?\b|[ée]glise|marches|\bporte\b|\bpont\b|schild|tafel|denkmal|laterne|kirche|treppe|br[üu]cke/i;
+const VRAAG = /hoeveel|\btel (het|de|alle)\b|\bnoteer\b|\bneem (het|de)\b|welke?( \w+)? (nummer|getal|jaar|jaartal|letter|cijfer|datum|woord|naam|kleur)|wat is het \w*(nummer|jaartal|getal)|how many|\bcount\b|(what|which)( is the)? (number|year|date|letter|word|name|colou?r)|combien|compte[rz]|quel(le)?s? (est |sont )?(le |la |l')?(num[ée]ro|nombre|ann[ée]e|date|lettre|chiffre|mot|nom|couleur)|wie ?viele?|z[äa]hlen? |welche[srn]? (zahl|nummer|jahr|buchstabe)|in welk jaar|\b(staat|hangt) een (nummer|getal|jaartal)/i;
+const DING = /\b(info)?bord(en|je|jes)?\b|\bpa(al|len|altje)\b|lantaarn|wegwijzer|huisnummer|\bgebouw|\bmuur|vlaggenmast|verlichting|gedenk|plaquette|plakkaat|\b(stand)?beeld(en|je)?\b|monument|\bkerk|kapel|\bbank(en|je|jes)?\b|\btrap(pen|je)?\b|grafst|ingang|gevel|\bdeur|hekken|\bhek\b|\braam\b|\bramen\b|\bdijk\b|\bbrug|\bsigns?\b|information board|plaque|\bplate\b|statue|\bbench|\bsteps\b|\bdoors?\b|church|chapel|\bstones?\b|\bbuilding|\bwindows?\b|lamp ?post|bridge|panneau|poteau|\bbancs?\b|[ée]glise|chapelle|marches|escalier|fen[êe]tre|\bporte\b|\bpont\b|\bschild(er)?\b|\btafel|denkmal|laterne|kirche|treppe|stufen|fenster|gel[äa]nder|br[üu]cke/i;
 const TER_PLAATSE = /ter plaatse|ter plekke|\bon[- ]site\b|on location|\bat the location\b|sur place|vor ort/i;
-const THUIS = /thuis op te lossen|(op|via) (het )?internet|\bwww\b.{0,60}op te zoeken|solve[ds]? (it |this )?(at|from) home|[àa] la maison|zu ?hause/i;
+// Dit maakt er een raadsel voor thuis van, waar het ook in de uitleg staat.
+const THUIS = /thuis op te lossen|\binternet\b|\bwww\b.{0,60}op te zoeken|(at|from) home|before you leave|[àa] la maison|zu ?hause|google(?! ?maps)|wikipedia|street ?view|sudoku|kruiswoord|crossword|kreuzwort|mots crois|\bpuzz|\br[äa]tsel|\braadsel|[ée]nigme|ontcijfer|decipher|decode|geheime code|geheimschrift|kraak|\bcipher|verschoven/i;
+// En dit is iets wat je moet weten, als het in of naast een vraag staat: over de eigenaar, of een weetje.
+const KENNIS = /\b(eigenaar|owners?|propri[ée]taire|besitzer|legger|CO)\b(?!ö)|wie (mij|ons) kent|vriend|friends|freunde|\bamis\b|ouderlijk|\bmijn (huis|vrouw|man|hond|kinder)|\bmy (house|wife|dog)|opzoeken|zoek op\b(?! (google ?maps|de kaart))|\b(was|ben|heb) ik\b|schaak|\bfilms?\b|\b(tv-?)?serie\b|geboren|\bborn\b|\bn[ée]e? (en|le)\b|trouwde|gebouwd|geopend|\bopende\b|dedicated|\bopened\b|\bbuilt\b|construit|er[öo]ffnet|eiffel|golden gate|brooklyn|empire state|liberty|libert[ée]|big ben|sixtijn|beatles|rolling stones/i;
 /**
  * Los je een Mystery ter plaatse op? Dan staat er een plek met letters of een som in ("N 51° 08.(A+B)") en vraagt een stap of
- * een zin naar iets wat je daar ziet, zoals een nummer op een paal. Raadsels voor thuis of met gegevens van internet niet.
+ * een zin naar iets wat je daar ziet, zoals een nummer op een paal. Het blijft een schatting; bij twijfel valt hij weg.
  */
 function losJeTerPlaatseOp({ moeilijkheid, uitleg }, stappen) {
-  const plat = (s) => s.replace(/<(br|\/p|\/div|\/li)[^>]*>/gi, '\n').replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').replace(/&deg;/g, '°');
+  const plat = (s) => s.replace(/<(br|\/p|\/div|\/li)[^>]*>/gi, '\n').replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').replace(/&deg;/g, '°').replace(/&#39;|&rsquo;|’/g, "'")
+    .replace(/[^.?!\n]*\bcertitude\b[^.?!\n]*/gi, '') // de vaste zin van een site die je antwoord nakijkt
+    .replace(/\b(geen|niet)( \w+){0,3} (op (het )?internet|internet|thuis)[^.?!\n]*/gi, '').replace(/veldpuzzels?/gi, '');
   const tekst = plat(uitleg), stap = stappen.filter((s) => s.soort !== 'parking').map((s) => plat(s.uitleg)), alles = [tekst, ...stap].join('\n');
-  const som = [...alles.matchAll(/\b[NSZ]\s*\d{1,2}(?=[\s°.])([\s\S]{1,140}?)\b[EOW]\s*\d{1,3}/g)].some((m) => /[(A-Z]/.test(m[1]));
+  const som = [...alles.matchAll(/(?:\b[NSZ]|breedte|\bnoord|\bnorth|\bnord)[\s:=]*\d{1,2}(?=[\s°.])([\s\S]{1,140}?)(?:\b[EOW]|lengte|\boost|\beast|\best|\bost)[\s:=]*\d{1,3}/gi)].some((m) => /[(A-Z]|\.\s*[a-z]{1,3}(?![a-z])/.test(m[1]));
   if (!som || !(Number(moeilijkheid) <= 4) || THUIS.test(alles)) return false;
-  return stap.some((s) => VRAAG.test(s) && (DING.test(s) || TER_PLAATSE.test(s))) || tekst.split(/[.?!\n]\s/).some((z) => VRAAG.test(z) && (DING.test(z) || TER_PLAATSE.test(z)));
+  let zichtbaar = false;
+  for (const deel of [tekst, ...stap]) {
+    const zinnen = deel.split(/(?<=[.?!])\s+|\n+/);
+    for (const [i, z] of zinnen.entries()) {
+      if (!VRAAG.test(z)) continue;
+      const rond = zinnen.slice(Math.max(0, i - 1), i + 2).join(' ');
+      if (KENNIS.test(rond)) return false;
+      if (DING.test(rond) || TER_PLAATSE.test(rond)) zichtbaar = true;
+    }
+  }
+  return zichtbaar;
 }
 
 /**

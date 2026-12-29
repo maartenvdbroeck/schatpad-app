@@ -1272,7 +1272,7 @@ function toonCache(c) {
   if (c.soort === 'challenge') delen.push(el('p', { textContent: 'Het doosje ligt op dit punt. In Schatpad log je het meteen; de voorwaarde hieronder geldt alleen op Geocaching.com.' }));
   if (c.soort === 'uitzicht') delen.push(el('p', { textContent: 'Hier ligt geen doosje: het is een plek om te bekijken.' }));
   const opdracht = c.soort === 'multi' || c.soort === 'mystery';
-  if (opdracht) delen.push(el('p', { textContent: c.opgelost ? 'Dit punt is de plek die jij gevonden hebt.' : c.soort === 'multi' ? 'Je begint op dit punt. Met de uitleg hieronder vind je de plek van het doosje.' : c.terPlaatse ? 'Het doosje ligt niet op dit punt. Met de aanwijzingen ter plaatse vind je het.' : 'Het doosje ligt niet op dit punt. Los eerst de opdracht hieronder op.' }));
+  if (opdracht) delen.push(el('p', { textContent: c.opgelost ? 'Dit punt is de plek die jij gevonden hebt.' : c.soort === 'multi' ? 'Je begint op dit punt. Met de uitleg hieronder vind je de plek van het doosje.' : c.terPlaatse ? 'Het doosje ligt niet op dit punt. Volgens de uitleg los je dit ter plaatse op.' : 'Het doosje ligt niet op dit punt. Los eerst de opdracht hieronder op.' }));
   const rij = el('div', { className: 'rij' });
   if (c.soort !== 'uitzicht') rij.append(logKnop(c));
   const film = [c.uitleg, ...(c.stappen || []).map((s) => s.uitleg)].flatMap((u) => u || []).find((d) => Array.isArray(d) && /^https?:\/\/([\w-]+\.)?(youtu\.be|youtube\.com|vimeo\.com)\//.test(d[1]));
