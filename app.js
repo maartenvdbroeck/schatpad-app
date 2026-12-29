@@ -859,6 +859,7 @@ function zoek({ inBeeld = true, vorige = null } = {}) {
   if (vorige && !gevonden.some((w) => w.sleutel === vorige.sleutel)) gevonden.push(vorige);
   if (aanloop) gevonden = gevonden.map((w) => S.metAanloop(aanloop.wegen, w)).filter((w) => w.aanloop < Infinity || w.sleutel === vorige?.sleutel);
   lijst = S.rangschik(net, gevonden, staat.caches, staat.marge, (c) => S.isDoosje(c) && !staat.log[c.code], staat.volgorde);
+  if (aanloop && staat.soort === 'rondje') lijst.sort((p, q) => teVer(p, max) - teVer(q, max));
   if (vorige) lijst.sort((p, q) => (q.sleutel === vorige.sleutel) - (p.sleutel === vorige.sleutel));
   lijst = lijst.slice(0, MEEST);
   gekozen = lijst.length ? 0 : -1;
@@ -875,6 +876,11 @@ function zoek({ inBeeld = true, vorige = null } = {}) {
 }
 
 // ---------- Lijst ----------
+
+/** Is een rondje met de weg erheen en terug veel langer dan je vroeg? */
+const teVer = (w, max) => w.lengte + 2 * (w.aanloop || 0) > max + 500;
+/** Weinig rondjes met bordjes, of allemaal te ver? Dan bieden we ook gewone paden aan. */
+const magerAanbod = () => staat.soort === 'rondje' && staat.van !== null && !net.knopen[staat.van].straat && (lijst.length < 5 || lijst.every((w) => teVer(w, staat.km.split('-')[1] * 1000)));
 
 const ver = (m) => (m < 950 ? `${Math.max(10, Math.round(m / 10) * 10)} m` : `${km(m)} km`);
 /** Klimmen kost tijd: 1 minuut per 10 m, zoveel als 67 m verder stappen. */
@@ -901,7 +907,8 @@ function toonLijst() {
   $('lijstkop').textContent = kop();
   $('terugnaar').hidden = !staat.terugNaar;
   $('nogstart').hidden = staat.van !== null;
-  $('overpaden').hidden = !(staat.van !== null && !lijst.length && staat.soort === 'rondje');
+  $('overpaden').hidden = !magerAanbod();
+  $('overpaden').textContent = `Zoek ${lijst.length ? 'ook ' : ''}rondjes over gewone paden, zonder bordjes`;
   $('welbordjes').hidden = bordjesBijStart() === null;
   const gedaan = new Map(staat.wandelingen.filter((b) => b.gedaan.length).map((b) => [sleutelVan(b.code), b]));
   $('lijst').replaceChildren(...lijst.slice(0, getoond).map((w, i) => {
@@ -934,7 +941,7 @@ function toonLijst() {
 let alleCaches = null; // de wandeling waarvan je de hele cachelijst opende
 let meerOpen = false; // of je de rest van de wandeling openklapte
 function detail(w) {
-  const punten = w.knopen.map((i) => net.knopen[i]), nummers = punten.map((k) => k.nr).filter(Boolean);
+  const alle = w.knopen.map((i) => net.knopen[i]), punten = alle.filter((k, i) => !k.nr || k.nr !== alle.slice(0, i).findLast((v) => v.nr)?.nr), nummers = S.nummersVan(net, w.knopen);
   const d = el('div', { className: 'detail' }), zacht = (textContent) => el('p', { className: 'zacht', textContent });
   // Eerst wat je nodig hebt om te kiezen en te vertrekken, dan je caches; de rest klapt open.
   if (magLocatie) {
@@ -994,7 +1001,7 @@ function detail(w) {
 
 // ---------- Delen, bewaren en gedaan ----------
 
-const korteNaam = (knopen) => { const n = knopen.map((i) => net.knopen[i].nr).filter(Boolean); return n.length > 9 ? `${n.slice(0, 8).join('-')}…` : n.join('-'); };
+const korteNaam = (knopen) => { const n = S.nummersVan(net, knopen); return n.length > 9 ? `${n.slice(0, 8).join('-')}…` : n.join('-'); };
 const wandelNaam = (w) => korteNaam(w.knopen) || S.routesVan(net, w)[0]?.naam || `bij ${plaatsBij(net.knopen[w.knopen[0]].punt) || 'een splitsing'}`;
 /** De code van een wandeling zonder de caches die je toevoegde. */
 const netCode = (w) => S.naarCode(net, w.via?.length ? S.metVia(net, straten, w.basis, w.via.filter((v) => v.code === undefined), () => 0) || w.basis : w);
@@ -1967,7 +1974,7 @@ async function houdSchermAan() {
 
 function startWandeling(verder = null) {
   if (!huidige()) return;
-  onderweg = { volgt: true, buiten: 0, dichtbij: new Set(), over: new Set(), geteld: !!verder?.geteld, begonnen: verder?.begonnen || Date.now() };
+  onderweg = { volgt: true, buiten: 0, dichtbij: new Set(), gemeld: new Set(), over: new Set(), geteld: !!verder?.geteld, begonnen: verder?.begonnen || Date.now() };
   if (!history.state?.onderweg) history.pushState({ onderweg: true }, ''); // de terugknop stopt de wandeling
   scrollTo(0, 0);
   document.body.classList.add('onderweg');
@@ -2012,7 +2019,8 @@ function stapOnderweg() {
   if (o.stand.gedraaid) { o.keer = !o.keer; legCaches(); toost('Je loopt de andere kant op. Schatpad draait mee.', 6000); }
   bewaarStand();
   // Van de route: pas na drie metingen, met een marge voor onnauwkeurige gps.
-  const buiten = o.stand.op && o.stand.meter > 40 + vaag;
+  // Vlak bij een cache hoort dat zo.
+  const buiten = o.stand.op && o.stand.meter > 40 + vaag && !o.caches.some((k) => !o.over.has(k.code) && S.afstand(punt, k.punt) < Math.max(100, k.meter + 20));
   o.buiten = buiten ? o.buiten + 1 : 0;
   if (o.buiten === 3) { tril([300, 150, 300]); noteer('Van de route'); }
   const [c] = o.caches.filter((k) => !staat.log[k.code] && !o.over.has(k.code)).map((k) => ({ code: k.code, m: S.afstand(punt, k.punt) })).sort((a, b) => a.m - b.m);
@@ -2020,6 +2028,9 @@ function stapOnderweg() {
     o.bij = c.code;
     if (!o.dichtbij.has(c.code)) { o.dichtbij.add(c.code); tril(200); }
   }
+  // Ligt de cache naast het pad, dan trilt het waar je er het dichtst bij bent.
+  const naast = o.stand.op && !buiten && o.caches.find((k) => k.meter > BIJ - 5 && !staat.log[k.code] && !o.over.has(k.code) && !o.dichtbij.has(k.code) && !o.gemeld.has(k.code) && Math.abs(S.nogTot(o.stand, k.langs)) < 25);
+  if (naast && !(c?.m < BIJ)) { o.gemeld.add(naast.code); o.bij = naast.code; tril(200); }
   toonOnderweg();
 }
 
@@ -2031,8 +2042,8 @@ function bewaarStand() {
 
 function volgendeCache() {
   const { stand, caches: rij = [], route, bij, over } = onderweg, open = rij.filter((c) => !staat.log[c.code] && !over.has(c.code));
-  const hier = open.find((c) => c.code === bij); // waar je net was, blijft staan tot je hem logt, overslaat of 300 m verder bent
-  if (hier && laatste && S.afstand(laatste.punt, hier.punt) < 300) return hier;
+  const hier = open.find((c) => c.code === bij); // waar je net was, blijft staan tot je hem logt, overslaat of verder bent: 300 m, of 150 m als je er enkel langs kwam
+  if (hier && laatste && S.afstand(laatste.punt, hier.punt) < (onderweg.dichtbij.has(bij) ? 300 : Math.max(150, hier.meter + 80))) return hier;
   if (!stand?.op) return open[0];
   const rest = stand.route.rond ? route.lengte - stand.gelopen : Infinity;
   return open.map((c) => ({ c, m: S.nogTot(stand, c.langs) })).filter(({ m }) => m > -80 && m < rest + 40).sort((a, b) => a.m - b.m)[0]?.c;
@@ -2069,7 +2080,8 @@ function toonOnderweg(melding = '') {
     $('owcachenaam').replaceChildren(c.naam, el('small', { textContent: samen([c.soort !== 'doosje' && SOORT[c.soort], m === null ? 'eerste cache' : m < 30 ? 'hier vlakbij' : `${ver(m)} naar het ${S.richting(laatste.punt, c.punt).woord}`]) }));
     const daar = onderweg.bij === c.code && m < 300;
     $('owgevonden').hidden = !daar;
-    $('owover').hidden = !daar || m < 60;
+    $('owover').hidden = !daar || m < BIJ;
+    if (daar && !melding && !van && onderweg.gemeld.has(c.code) && !onderweg.dichtbij.has(c.code) && stand.meter < 30 && Math.abs(S.nogTot(stand, c.langs)) < 50) $('owmelding').textContent = 'Hier ben je het dichtst bij de cache.';
     $('owgevonden').ariaLabel = `${c.naam}: markeer als gevonden`;
   }
   onderweg.nu = c;
@@ -2208,8 +2220,9 @@ async function start() {
   cacheKnop();
   zoekBalk();
   $('zoekhier').addEventListener('click', zoekHier);
-  $('welbordjes').addEventListener('click', () => { const i = bordjesBijStart(); if (i !== null) zetPunt('van', i); });
+  $('welbordjes').addEventListener('click', () => { if (aanloop) { startHier(); return; } const i = bordjesBijStart(); if (i !== null) zetPunt('van', i); });
   $('overpaden').addEventListener('click', async () => {
+    if (aanloop) { startHier(true); return; }
     const i = await maakPaden(net.knopen[staat.van].punt).catch(() => undefined);
     if (i === undefined) toost('De paden konden niet geladen worden. Kijk of je internet hebt.', 8000); else if (i === null) toost('Ook over gewone paden vindt Schatpad hier niets.', 8000); else zetPunt('van', i);
   });

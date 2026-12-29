@@ -1215,8 +1215,11 @@ ${punten}
 const kort = (s, n) => (s.length > n ? `${s.slice(0, n - 1).trimEnd()}…` : s);
 
 /** Alles wat het horloge nodig heeft om een wandeling zonder gsm te volgen. */
+/** De nummers langs een wandeling. Twee palen met hetzelfde nummer na elkaar, zoals aan weerskanten van een kruispunt, tellen als één. */
+export const nummersVan = (net, knopen) => knopen.map((i) => net.knopen[i].nr).filter(Boolean).filter((n, i, rij) => n !== rij[i - 1]);
+
 export function maakHorlogepakket(net, w, caches, terug) {
-  const route = maakRoute(net, w), nummers = w.knopen.map((i) => net.knopen[i].nr).filter(Boolean);
+  const route = maakRoute(net, w), nummers = nummersVan(net, w.knopen);
   let vx = 0, vy = 0;
   const l = route.lijn.flatMap(([x, y]) => { const a = Math.round(x * 1e5), b = Math.round(y * 1e5), uit = [a - vx, b - vy]; vx = a; vy = b; return uit; });
   const i = `${plaats(route.lijn[0]).replace(' ', '.')}-${Math.round(route.lengte)}-${caches.length}-${Date.now().toString(36)}`;
