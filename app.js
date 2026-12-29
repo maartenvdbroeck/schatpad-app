@@ -1249,23 +1249,44 @@ function rust(ms = 120000) {
   rustKlok = setTimeout(() => { if (onderweg || volgt === undefined) return; navigator.geolocation.clearWatch(volgt); volgt = undefined; }, ms);
 }
 
-/** Geeft je plaats als [lon, lat]: eerst snel en ruw, daarna loopt de stip op de kaart nauwkeurig mee. */
-function vraagLocatie() {
+/** Volgt je nauwkeurig met gps, tot `rust` het stopt. */
+function volgNauw() {
+  if (volgt !== undefined) return;
+  rust();
+  volgt = navigator.geolocation.watchPosition(meting, (fout) => {
+    if (onderweg) toonOnderweg(fout.code === 1 ? 'Schatpad mag je locatie niet gebruiken. Zet dat aan in je browser.' : 'Nog geen gps-signaal.');
+    const rij = wachtend;
+    wachtend = [];
+    if (laatste && Date.now() - laatste.op < 600000) { rij.forEach((w) => w.klaar(laatste.punt)); return; } // even geen signaal: de laatste plaats blijft staan
+    rij.forEach((w) => w.mislukt(new Error(['', 'geweigerd', 'geen signaal', 'duurde te lang'][fout.code] || 'onbekend')));
+    if (onderweg && fout.code !== 1) return;
+    navigator.geolocation.clearWatch(volgt);
+    volgt = undefined;
+  }, { enableHighAccuracy: true, timeout: 20000 });
+}
+
+/**
+ * Geeft je plaats als [lon, lat]: eerst snel en ruw, daarna loopt de stip op de kaart nauwkeurig mee. Een plaats van hoogstens `oud` ms geleden volstaat.
+ * De twee na elkaar, want Chrome laat een ruwe vraag mee op gps wachten zodra er ook een nauwkeurige loopt.
+ */
+function vraagLocatie(oud = 60000) {
   rust();
   return new Promise((klaar, mislukt) => {
-    if (laatste && Date.now() - laatste.op < 60000) { klaar(laatste.punt); return; }
+    if (laatste && (volgt !== undefined || Date.now() - laatste.op < oud)) { klaar(laatste.punt); volgNauw(); return; }
     wachtend.push({ klaar, mislukt });
-    navigator.geolocation.getCurrentPosition(meting, () => {}, { enableHighAccuracy: false, maximumAge: 60000, timeout: 10000 });
-    if (volgt !== undefined) { setTimeout(() => { if (laatste) { wachtend.forEach((w) => w.klaar(laatste.punt)); wachtend = []; } }, 4000); return; }
-    volgt = navigator.geolocation.watchPosition(meting, (fout) => {
-      if (onderweg) toonOnderweg(fout.code === 1 ? 'Schatpad mag je locatie niet gebruiken. Zet dat aan in je browser.' : 'Nog geen gps-signaal.');
-      if (ik) return; // even geen signaal: de laatste plaats blijft staan
-      navigator.geolocation.clearWatch(volgt);
-      volgt = undefined;
-      wachtend.forEach((w) => w.mislukt(new Error(['', 'geweigerd', 'geen signaal', 'duurde te lang'][fout.code] || 'onbekend')));
-      wachtend = [];
-    }, { enableHighAccuracy: true, timeout: 20000 });
+    if (volgt !== undefined) return;
+    navigator.geolocation.getCurrentPosition((m) => { meting(m); volgNauw(); }, volgNauw, { enableHighAccuracy: false, maximumAge: 60000, timeout: 4000 });
   });
+}
+
+/** Mocht Schatpad je locatie al gebruiken, dan zoekt het ze ruw bij het openen, zodat ze klaarligt als je op de knop tikt. */
+async function warmLocatieOp() {
+  if (document.hidden || onderweg || volgt !== undefined || (laatste && Date.now() - laatste.op < 60000)) return;
+  try {
+    if ((await navigator.permissions.query({ name: 'geolocation' })).state !== 'granted') return;
+    const begin = Date.now();
+    navigator.geolocation.getCurrentPosition((m) => { meting(m); noteer(`Locatie vooraf na ${((Date.now() - begin) / 1000).toFixed(1)} s, op ${Math.round(m.coords.accuracy)} m juist`); }, () => {}, { enableHighAccuracy: false, maximumAge: 60000, timeout: 15000 });
+  } catch { /* dan pas bij een tik */ }
 }
 
 /** Wacht op een meting die goed genoeg is, of geeft na `ms` de laatste. */
@@ -1292,6 +1313,7 @@ async function startHier() {
   knop.disabled = true;
   zeg('Je locatie wordt gezocht…');
   const begin = Date.now();
+  haalStraten().catch(() => {}); // intussen al laden
   try {
     await vraagLocatie();
     // Heel ruw? Geef gps nog even. Anders meteen tonen en daarna verfijnen.
@@ -1316,13 +1338,15 @@ async function startHier() {
 
 async function metLocatie(knop, melding, doe) {
   knop.disabled = true;
+  const begin = Date.now(), wacht = setTimeout(() => melding('Je locatie wordt gezocht…'), 300);
   try {
-    const p = await vraagLocatie();
+    const p = await vraagLocatie(600000);
+    clearTimeout(wacht);
     const { knoop, meter } = S.dichtsteKnoop(net, p);
-    noteer(`Locatie gekregen, ${meter > 5000 ? 'buiten' : 'binnen'} de kaart`);
+    noteer(`Locatie na ${((Date.now() - begin) / 1000).toFixed(1)} s, op ${Math.round(laatste.vaag)} m juist, ${meter > 5000 ? 'buiten' : 'binnen'} de kaart`);
     if (meter > 5000) melding('Je bent te ver van de Westkust om op deze kaart te staan.');
     else { melding(''); doe(p, knoop); }
-  } catch (e) { noteer(`Locatie niet gekregen${e?.message ? `: ${e.message}` : ''}`); melding('Je locatie is niet beschikbaar. Kijk of je browser ze mag gebruiken.'); }
+  } catch (e) { clearTimeout(wacht); noteer(`Locatie niet gekregen${e?.message ? `: ${e.message}` : ''}`); melding('Je locatie is niet beschikbaar. Kijk of je browser ze mag gebruiken.'); }
   knop.disabled = false;
 }
 
@@ -1342,6 +1366,19 @@ function cacheKnop() {
   new Caches().addTo(kaart);
 }
 
+/** Zet de kaart op je plaats, en schuift nog één keer bij als er kort daarna een betere meting komt. */
+async function naarMij([x, y]) {
+  const begin = Date.now();
+  let zelf = false;
+  const los = () => { zelf = true; };
+  kaart.setView([y, x], Math.max(kaart.getZoom(), 16));
+  kaart.once('dragstart', los);
+  const { punt, op, vaag } = await wachtOp((l) => l.op > begin && l.vaag <= 40, 15000);
+  kaart.off('dragstart', los);
+  if (!zelf && !onderweg && op > begin && S.afstand(punt, [x, y]) > 25) kaart.panTo([punt[1], punt[0]]);
+  if (op > begin) noteer(`Locatie verfijnd tot ${Math.round(vaag)} m`);
+}
+
 function locatieKnoppen() {
   const Centreer = L.Control.extend({
     options: { position: 'topright' },
@@ -1350,8 +1387,8 @@ function locatieKnoppen() {
       knop.innerHTML = '<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="1.5" fill="currentColor"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg>';
       const melding = el('span', { id: 'kaartmelding', role: 'status' });
       let weg;
-      const toon = (t) => { melding.textContent = t; clearTimeout(weg); if (t) weg = setTimeout(() => { melding.textContent = ''; }, 6000); };
-      knop.addEventListener('click', () => metLocatie(knop, toon, ([x, y]) => { if (onderweg) onderweg.volgt = true; kaart.setView([y, x], Math.max(kaart.getZoom(), 16)); }));
+      const toon = (t) => { melding.textContent = t; clearTimeout(weg); if (t && !t.endsWith('…')) weg = setTimeout(() => { melding.textContent = ''; }, 6000); };
+      knop.addEventListener('click', () => metLocatie(knop, toon, (p) => { if (onderweg) onderweg.volgt = true; naarMij(p); }));
       const vak = el('div', { className: 'centreervak' }, melding, knop);
       L.DomEvent.disableClickPropagation(vak);
       return vak;
@@ -1642,7 +1679,7 @@ async function start() {
 
   tekenKaart(data);
   cacheKnop();
-  if (magLocatie) { locatieKnoppen(); knoppenOnderweg(); }
+  if (magLocatie) { locatieKnoppen(); knoppenOnderweg(); warmLocatieOp(); document.addEventListener('visibilitychange', warmLocatieOp); }
   const opnieuw = () => kleurKaart();
   matchMedia('(prefers-color-scheme: dark)').addEventListener('change', opnieuw);
   new MutationObserver(opnieuw).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
