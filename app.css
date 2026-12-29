@@ -84,6 +84,13 @@ ol { list-style: none; margin: 0; padding: 0; }
 .bord { display: grid; place-items: center; min-width: 32px; height: 32px; padding: 3px 5px 0; border-radius: 50px; background: var(--route); color: var(--op-route); font-weight: 700; font-size: 15px; line-height: 1; }
 .bord.leeg { min-width: 14px; width: 14px; height: 14px; padding: 0; align-self: center; }
 .detail p { margin: 0 0 10px; }
+/* Plekken langs de wandeling */
+.plek { display: grid; place-items: center; }
+.plek:not(.uitzicht) i { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: var(--papier); color: var(--inkt); box-shadow: 0 0 0 1.5px var(--inkt); }
+.plek:not(.uitzicht) svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.plekkeuze { display: flex; gap: 12px; align-items: center; min-height: 44px; margin: 0 0 12px; cursor: pointer; font-weight: 700; }
+.plekkeuze input { width: 22px; height: 22px; margin: 0; accent-color: var(--inkt); flex: none; }
+.plekkeuze small { display: block; font-size: 14px; font-weight: 400; color: var(--zacht); }
 /* Het verloop van de wandeling */
 .verloop { margin: 14px 0 12px; }
 .baan { position: relative; height: 44px; }

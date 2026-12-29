@@ -406,6 +406,34 @@ export function rangschik(net, wandelingen, caches, marge, telt = isDoosje, volg
   return [...gekozen, ...rest];
 }
 
+// ---------- Plekken langs de weg ----------
+
+/** Hoe ver van het pad een plek nog telt als langs de wandeling. */
+export const LANGS = { uitzicht: 60, toilet: 100, cafe: 60, bank: 25 };
+
+/** Voegt uitzichtpunten en drukke wegen toe aan het netwerk. Past het bestand niet bij dit netwerk, dan verandert er niets. */
+export function metPlekken(net, data) {
+  if (data?.netwerk !== net.datum || data.druk?.length !== net.trajecten.length) return false;
+  net.plekken = data.plekken.map(([soort, x, y, naam, bron, extra]) => ({ soort, punt: [x, y], naam, bron, extra }));
+  net.trajecten.forEach((t, i) => {
+    t.druk = data.druk[i];
+    t.uitzicht = net.plekken.flatMap((p, n) => (p.soort === 'uitzicht' && totLijn(p.punt, t.lijn).meter <= LANGS.uitzicht ? [n] : []));
+  });
+  return true;
+}
+
+/** Wat een wandeling mooi of minder mooi maakt: uitzichtpunten, en hoeveel procent langs een drukke weg loopt. */
+export function karakter(net, w) {
+  const stukken = w.trajecten.map((t) => net.trajecten[t]);
+  return {
+    uitzicht: new Set(stukken.flatMap((t) => t.uitzicht || [])).size,
+    druk: Math.round(stukken.reduce((s, t) => s + (t.druk || 0) * t.lengte, 0) / stukken.reduce((s, t) => s + t.lengte, 0)),
+  };
+}
+
+/** Wat er langs een lijn ligt, op volgorde van de wandeling. */
+export const plekkenLangs = (net, lijn) => (net.plekken || []).map((p) => ({ ...p, ...totLijn(p.punt, lijn) })).filter((p) => p.meter <= LANGS[p.soort]).sort((p, q) => p.langs - q.langs);
+
 // ---------- Een wandeling als korte code ----------
 
 // Per knoop 7 tekens: de plaats op 0,0001 graad en welk traject erheen liep. Zo blijft een code geldig als het netwerk

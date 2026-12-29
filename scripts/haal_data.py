@@ -1,8 +1,9 @@
-"""Maakt data/netwerk.json, data/kaart.json en data/straten.json voor de testregio.
+"""Maakt data/netwerk.json, data/kaart.json, data/plekken.json en data/straten.json voor de testregio.
 
 Wandelnetwerk: Toerisme Vlaanderen (WFS). Kaart: Overture Maps, grotendeels OpenStreetMap (ODbL).
 Gebruik: pip install -r scripts/requirements.txt && python scripts/haal_data.py
-Met het woord "straten" erachter vernieuw je alleen data/straten.json.
+Met het woord "straten" of "plekken" erachter vernieuw je alleen dat bestand.
+Cafés: Overture Maps, vooral van Meta (CDLA-Permissive-2.0); die staan niet in het OpenStreetMap-deel.
 """
 import datetime
 import json
@@ -186,6 +187,50 @@ def straten():
     print(len(volg), "kruispunten,", len(uit), "straten")
 
 
+CAFES = ("cafe", "pub", "bar", "beer_bar", "beach_bar", "bistro", "gastropub")
+
+
+def plekken():
+    """Nuttige plekken met hun herkomst, en per traject hoeveel ervan langs een drukke weg loopt."""
+    uit, gezien = [], {}
+
+    def zet(soort, r, naam, bron, extra=None):
+        c = r["g"].centroid
+        if any(math.hypot(c.x - q[0], c.y - q[1]) < 15 for q in gezien.get(soort, [])) and soort != "bank":
+            return  # dezelfde plek staat er twee keer in
+        gezien.setdefault(soort, []).append((c.x, c.y))
+        uit.append([soort, round(c.x / MX, 5), round(c.y / MY, 5), naam or "", bron] + ([extra] if extra else []))
+
+    for r in overture("base", "infrastructure", ["geometry", "class", "names", "sources", "source_tags"]):
+        soort = {"viewpoint": "uitzicht", "toilets": "toilet", "bench": "bank"}.get(r["class"])
+        osm = next((b["record_id"] for b in r["sources"] if b["dataset"] == "OpenStreetMap"), None)
+        labels = dict(r["source_tags"] or [])
+        if not soort or not osm or labels.get("access") in ("private", "no", "customers"):
+            continue
+        zet(soort, r, (r["names"] or {}).get("primary"), osm.split("@")[0], "betalend" if soort == "toilet" and labels.get("fee") == "yes" else None)
+    for r in sorted(overture("places", "place", ["id", "geometry", "taxonomy", "names", "confidence", "operating_status"]), key=lambda r: -r["confidence"]):
+        if (r["taxonomy"] or {}).get("primary") in CAFES and r["confidence"] >= 0.9 and r["operating_status"] in (None, "open"):
+            zet("cafe", r, r["names"]["primary"], r["id"])
+
+    druk = unary_union([r["g"] for r in overture("transportation", "segment", ["geometry", "subtype", "class"])
+                        if r["subtype"] == "road" and r["class"] in NIET_TE_VOET + DRUK]).buffer(20)
+    shapely.prepare(druk)
+    with open(os.path.join(UIT, "netwerk.json"), encoding="utf-8") as fh:
+        net = json.load(fh)
+    deel = []
+    for t in net["trajecten"]:
+        x = y = 0
+        pts = []
+        for i in range(0, len(t[5]), 2):
+            x, y = x + t[5][i], y + t[5][i + 1]
+            pts.append((x / 1e5, y / 1e5))
+        g = meters(LineString(pts))
+        proef = [g.interpolate(d) for d in range(5, max(6, int(g.length)), 15)]
+        deel.append(round(100 * sum(druk.covers(q) for q in proef) / len(proef)))
+    schrijf("plekken", {"datum": datetime.date.today().isoformat(), "bron": OVERTURE, "netwerk": net["datum"], "plekken": sorted(uit), "druk": deel})
+    print({s: sum(p[0] == s for p in uit) for s in gezien}, "druk:", sum(d > 50 for d in deel), "van", len(deel))
+
+
 def schrijf(naam, d):
     os.makedirs(UIT, exist_ok=True)
     pad = os.path.join(UIT, naam + ".json")
@@ -293,6 +338,10 @@ def main():
 
 
 if __name__ == "__main__":
-    if sys.argv[1:] != ["straten"]:
+    wat = sys.argv[1:] or ["alles"]
+    if wat == ["alles"]:
         main()
-    straten()
+    if wat[0] in ("alles", "plekken"):
+        plekken()
+    if wat[0] in ("alles", "straten"):
+        straten()

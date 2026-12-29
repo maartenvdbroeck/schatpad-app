@@ -276,3 +276,14 @@ test('een punt op een lijn ligt waar totLijn het terugvindt', () => {
   for (const m of [0, 300, 900, 1500]) assert.ok(Math.abs(S.totLijn(S.puntOp(lijn, m), lijn).langs - m) < 2);
   assert.deepEqual(S.puntOp(lijn, 1e6), [2.61, 51.11]);
 });
+
+test('plekken en drukke wegen horen bij het netwerk', () => {
+  const data = JSON.parse(readFileSync(new URL('../data/plekken.json', import.meta.url))), eigen = S.maakNetwerk(JSON.parse(readFileSync(new URL('../data/netwerk.json', import.meta.url))));
+  assert.equal(S.metPlekken(eigen, { ...data, netwerk: '2000-01-01' }), false);
+  assert.equal(S.metPlekken(eigen, data), true);
+  for (const p of eigen.plekken) assert.ok(p.soort in S.LANGS && p.bron && p.punt[0] > 2.5 && p.punt[0] < 2.8);
+  const i = eigen.trajecten.findIndex((x) => x.uitzicht.length), k = S.karakter(eigen, { trajecten: [i, i] });
+  assert.equal(k.uitzicht, eigen.trajecten[i].uitzicht.length);
+  assert.equal(k.druk, eigen.trajecten[i].druk);
+  assert.ok(S.plekkenLangs(eigen, eigen.trajecten[i].lijn).some((p) => p.soort === 'uitzicht'));
+});
