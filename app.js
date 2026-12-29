@@ -41,7 +41,7 @@ function bewaar() {
 }
 const KEUZE = 'schatpad-wandeling';
 const start0 = { van: null, naar: null, op: 0 }; // zoals je de app de vorige keer achterliet
-const staat = { soort: 'rondje', km: '3-5', van: null, naar: null, marge: 100, volgorde: 'caches', log: {}, oplossingen: {}, verborgen: {}, nakijken: {}, wandelingen: [], filter: {}, ...bewaard(), apart: [] };
+const staat = { soort: 'rondje', km: '3-5', van: null, naar: null, marge: 100, volgorde: 'caches', log: {}, oplossingen: {}, verborgen: {}, nakijken: {}, geweigerd: {}, wandelingen: [], filter: {}, ...bewaard(), apart: [] };
 for (const id of ['van', 'naar', 'op']) { start0[id] = staat[id] ?? null; if (id !== 'op') staat[id] = null; }
 for (const c of staat.caches) if (c.begin) staat.oplossingen[c.code] ??= c.punt; // uit oudere versies
 const nietOplosbaar = staat.caches.filter((c) => !S.oplosbaar(c)).length; // bewaard door een versie met een ruimere regel
@@ -1274,7 +1274,7 @@ function toonCache(c) {
   if (c.soort === 'uitzicht') delen.push(el('p', { textContent: 'Hier ligt geen doosje: het is een plek om te bekijken.' }));
   const opdracht = c.soort === 'multi' || c.soort === 'mystery', kijkNa = staat.nakijken[c.code] === c;
   if (opdracht) delen.push(el('p', { textContent: c.opgelost ? 'Dit punt is de plek die jij gevonden hebt.' : c.soort === 'multi' ? 'Je begint op dit punt. Met de uitleg hieronder vind je de plek van het doosje.' : c.terPlaatse ? 'Het doosje ligt niet op dit punt. Volgens de uitleg los je dit ter plaatse op.' : kijkNa ? 'Het doosje ligt niet op dit punt. Lees de uitleg en beslis zelf of je dit ter plaatse kunt oplossen.' : 'Het doosje ligt niet op dit punt. Los eerst de opdracht hieronder op.' }));
-  if (c.misschienMeer && !c.opgelost) delen.push(el('p', { className: 'zacht', textContent: 'Dit komt uit een Pocket Query. Daarin ontbreken tussenstappen met een geheime plek, dus het kan langer zijn dan het lijkt.' }));
+  if (c.misschienMeer && !c.opgelost) delen.push(el('p', { className: 'zacht', textContent: 'In je bestand ontbreken misschien tussenstappen, zoals altijd bij een Pocket Query. Het kan dus langer zijn dan het lijkt.' }));
   const rij = el('div', { className: 'rij' });
   if (kijkNa) {
     const erop = el('button', { type: 'button', textContent: 'Toon op kaart' });
@@ -1391,7 +1391,12 @@ function toost(tekst, duur, doe, knoptekst = 'Ongedaan maken') {
   if (duur) toostKlok = setTimeout(() => { $('toost').textContent = ''; }, duur);
 }
 
-async function importeer(bestand) {
+/** Een uitgepakte Pocket Query bestaat uit x.gpx en x-wpts.gpx: die horen samen. */
+async function importeerAlle(bestanden) {
+  const rij = [...bestanden], stap = (f) => rij.find((g) => g !== f && g.name.toLowerCase() === f.name.toLowerCase().replace(/\.gpx$/, '-wpts.gpx')), samen = new Set(rij.map(stap));
+  for (const f of rij) if (!samen.has(f)) await importeer(f, stap(f));
+}
+async function importeer(bestand, stappen) {
   const naam = `"${bestand.name}"`;
   $('cachevak').close(); // zo zie je de kaart en de melding
   $('cachestand').className = '';
@@ -1399,7 +1404,7 @@ async function importeer(bestand) {
   toost('Je bestand wordt gelezen…', 0);
   await new Promise((r) => { setTimeout(r, 30); }); // laat de melding eerst verschijnen
   const begin = performance.now(), soort = bestand.name.match(/\.(gpx|zip|loc|json|xml)$/i)?.[0].toLowerCase() || 'andere extensie';
-  try { await verwerk(bestand, naam); } catch (e) {
+  try { await verwerk(bestand, naam, stappen); } catch (e) {
     noteer(`FOUT bij import: ${e.message}`);
     toonCaches('Er ging iets mis bij het lezen van je bestand. Maak onderaan een debugrapport.');
   }
@@ -1428,7 +1433,7 @@ const metLeesbareUitleg = (c) => (c.uitleg === undefined ? c : { ...c, uitleg: l
 /** Zette je deze Mystery zelf op de kaart? Dan blijft hij daar, ook na een nieuw bestand. */
 const zelfErop = (code) => [...staat.caches, ...staat.apart].some((c) => c.code === code && c.zelf);
 
-async function verwerk(bestand, naam) {
+async function verwerk(bestand, naam, stappen) {
   let bytes;
   try { bytes = new Uint8Array(await bestand.arrayBuffer()); } catch {
     toonCaches(`Je toestel gaf ${naam} niet door aan Schatpad. Bewaar het bestand eerst in Downloads en kies het daar.`);
@@ -1439,6 +1444,7 @@ async function verwerk(bestand, naam) {
     try { delen = await S.leesZip(bytes); } catch { toonCaches(`${naam} is een zipbestand dat Schatpad niet kan openen. Pak het uit en kies het GPX-bestand dat erin zit.`); return; }
     if (!delen.length) { toonCaches(`In ${naam} zit geen GPX-bestand.`); return; }
   }
+  if (stappen) delen.push(new Uint8Array(await stappen.arrayBuffer()));
   const teksten = delen.map(S.leesTekst), tekst = teksten[0];
   if (/<loc[\s>]/i.test(tekst.slice(0, 500))) { toonCaches(`${naam} is een LOC-bestand. Daarin staat niet welke soort elke cache is. Exporteer je caches als GPX.`); return; }
   if (/^\s*\{/.test(tekst)) {
@@ -1459,19 +1465,16 @@ async function verwerk(bestand, naam) {
     return;
   }
   let gelezen;
-  try { gelezen = S.leesCaches(teksten.map((t) => new DOMParser().parseFromString(S.schoneXml(t), 'text/xml')), (code) => !!staat.oplossingen[code] || zelfErop(code)); } catch {
+  const bekend = (code) => !!staat.oplossingen[code] || zelfErop(code);
+  try { gelezen = S.leesCaches(teksten.map((t) => new DOMParser().parseFromString(S.schoneXml(t), 'text/xml')), bekend); } catch {
     toonCaches(`${naam} is geen leesbaar GPX-bestand (${Math.ceil(bytes.length / 1024)} kB). Exporteer je caches opnieuw als GPX.`);
     return;
   }
-  const { caches, nakijken, weg, wegCodes, totaal } = gelezen;
-  if (!totaal) { toonCaches(`In ${naam} staan geen geocaches.`); return; }
-  // Een Pocket Query mist geheime tussenstappen. Wat al met alle stappen op de kaart staat, blijft dan zoals het is.
-  const volledig = new Map([...staat.caches, ...staat.apart, ...Object.values(staat.nakijken)].filter((c) => !c.misschienMeer).map((c) => [c.code, c]));
-  const beter = (c) => (c.misschienMeer ? volledig.get(c.code) : null);
-  for (const c of nakijken.filter(beter)) wegCodes.splice(wegCodes.indexOf(c.code), 1);
-  for (const c of caches) { if (beter(c)) continue; delete staat.nakijken[c.code]; if (zelfErop(c.code)) c.zelf = true; }
+  const { caches, nakijken, weg, wegCodes, totaal } = S.weegAf(gelezen, new Map([...Object.values(staat.nakijken), ...staat.caches, ...staat.apart].map((c) => [c.code, c])), staat.geweigerd, bekend);
+  if (!totaal) { toonCaches(/-wpts\.gpx/i.test(naam) ? `In ${naam} staan alleen tussenstappen. Kies het samen met het andere bestand van je Pocket Query.` : `In ${naam} staan geen geocaches.`); return; }
+  for (const c of caches) { delete staat.nakijken[c.code]; if (zelfErop(c.code)) c.zelf = true; }
   for (const code of wegCodes) delete staat.nakijken[code];
-  for (const c of nakijken) if (!beter(c) && !c.gevonden && !staat.verborgen[c.code]) staat.nakijken[c.code] = metLeesbareUitleg(c);
+  for (const c of nakijken) if (!c.gevonden && !staat.verborgen[c.code]) staat.nakijken[c.code] = metLeesbareUitleg(c);
   const open = caches.filter((c) => !c.gevonden), nieuw = open.filter((c) => !staat.verborgen[c.code]);
   const redenen = [
     ['al gevonden volgens je bestand', caches.length - open.length], ['door jou verborgen', open.length - nieuw.length], ...Object.entries(weg).sort((a, b) => b[1] - a[1]),
@@ -1481,8 +1484,8 @@ async function verwerk(bestand, naam) {
     return;
   }
   // Wat al op de kaart stond, blijft: zo bouw je streek per streek op. Wat in het bestand staat, vervangt de oude versie.
-  const vers = new Set([...caches.filter((c) => !beter(c) || c.gevonden).map((c) => c.code), ...wegCodes]), rest = [...staat.caches, ...staat.apart].filter((c) => !vers.has(c.code));
-  staat.caches = [...rest, ...nieuw.filter((c) => !beter(c)).map(metOplossing).map((c) => (c.soort === 'doosje' ? { ...c, uitleg: c.uitleg && kortUitleg(leesUitleg(c.uitleg)) } : metLeesbareUitleg(c)))];
+  const vers = new Set([...caches.map((c) => c.code), ...wegCodes]), rest = [...staat.caches, ...staat.apart].filter((c) => !vers.has(c.code));
+  staat.caches = [...rest, ...nieuw.map(metOplossing).map((c) => (c.soort === 'doosje' ? { ...c, uitleg: c.uitleg && kortUitleg(leesUitleg(c.uitleg)) } : metLeesbareUitleg(c)))];
   staat.apart = [];
   filter();
   staat.overgeslagen = ` In je laatste bestand stonden er ${totaal}.${redenen ? ` Weggelaten: ${redenen}.` : ''}${rest.length ? ` ${rest.length} van eerder bleven staan.` : ''}`;
@@ -1640,7 +1643,11 @@ function cacheKnop() {
       const knop = el('button', { type: 'button', id: 'kaartbestand', title: 'Je geocaches' });
       knop.innerHTML = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.6" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>';
       knop.append('Caches');
-      knop.addEventListener('click', () => { $('cachevak').showModal(); $('cachevak').scrollTop = 0; });
+      knop.addEventListener('click', () => {
+        const { lat, lng } = kaart.getCenter().wrap();
+        $('kaartmidden').textContent = alsGraden([lng, lat]); // voor een export van deze streek
+        $('cachevak').showModal(); $('cachevak').scrollTop = 0;
+      });
       L.DomEvent.disableClickPropagation(knop);
       return knop;
     },
@@ -1920,11 +1927,11 @@ async function start() {
   $('volgorde').addEventListener('change', () => { staat.volgorde = $('volgorde').value; zoek(); });
   $('marge').value = String(staat.marge);
   $('marge').addEventListener('change', () => { staat.marge = Number($('marge').value); zoek({ inBeeld: false, vorige: lijst[gekozen]?.via ? lijst[gekozen] : null }); });
-  $('bestand').addEventListener('change', async (e) => { for (const f of [...e.target.files]) await importeer(f); });
+  $('bestand').addEventListener('change', (e) => importeerAlle(e.target.files));
   $('bestand').addEventListener('click', (e) => { e.target.value = ''; }); // zo kun je hetzelfde bestand opnieuw kiezen
-  $('wis').addEventListener('click', () => { const { caches, apart, nakijken, overgeslagen } = staat, w = lijst[gekozen];
-    staat.caches = []; staat.apart = []; staat.nakijken = {}; staat.overgeslagen = ''; noteer('Caches gewist'); zoek({ inBeeld: false, vorige: w });
-    toost('Je caches zijn gewist. Je logboek en oplossingen blijven.', 8000, () => { Object.assign(staat, { caches, apart, nakijken, overgeslagen }); zoek({ inBeeld: false, vorige: w }); });
+  $('wis').addEventListener('click', () => { const { caches, apart, nakijken, geweigerd, overgeslagen } = staat, w = lijst[gekozen];
+    staat.caches = []; staat.apart = []; staat.nakijken = {}; staat.geweigerd = {}; staat.overgeslagen = ''; noteer('Caches gewist'); zoek({ inBeeld: false, vorige: w });
+    toost('Je caches zijn gewist. Je logboek en oplossingen blijven.', 8000, () => { Object.assign(staat, { caches, apart, nakijken, geweigerd, overgeslagen }); zoek({ inBeeld: false, vorige: w }); });
   });
   $('naarnakijken').addEventListener('click', () => { $('nakijkvak').open = true; $('nakijkvak').scrollIntoView({ block: 'start' }); $('nakijkkop').focus(); });
   $('terugnaar').addEventListener('click', naarEigen);
@@ -1939,7 +1946,7 @@ async function start() {
   }
   $('meer').addEventListener('click', () => { getoond += 12; toonLijst(); });
   addEventListener('dragover', (e) => e.preventDefault());
-  addEventListener('drop', (e) => { e.preventDefault(); const f = e.dataTransfer.files[0]; if (f) importeer(f); });
+  addEventListener('drop', (e) => { e.preventDefault(); importeerAlle(e.dataTransfer.files); });
   for (const [v, knop] of [['cachevenster', 'sluit'], ['cachevak', 'cachesluit']]) {
     $(knop).addEventListener('click', () => $(v).close());
     $(v).addEventListener('close', () => document.body.append($('toost')));

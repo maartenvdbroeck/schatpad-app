@@ -1085,7 +1085,7 @@ export function leesCaches(docs, bekend = () => false) {
   for (const doc of docs) {
     if (doc.getElementsByTagName('parsererror').length || !doc.getElementsByTagNameNS('*', 'gpx').length) throw new Error('geen-gpx');
   }
-  const caches = [], nakijken = [], weg = {}, wegCodes = [], stappen = new Map();
+  const caches = [], nakijken = [], weg = {}, wegCodes = [], nietActief = [], stappen = new Map();
   let totaal = 0;
   const alle = (e, naam) => Array.from(e.getElementsByTagNameNS('*', naam));
   const tekst = (e, naam) => (e && Array.from(e.childNodes).find((k) => k.localName === naam)?.textContent.trim()) || '';
@@ -1105,7 +1105,8 @@ export function leesCaches(docs, bekend = () => false) {
     stappen.get(ouder).push({ naam: tekst(w, 'desc'), punt: plek(w), uitleg: tekst(w, 'cmt'), soort: /parking/i.test(soort) ? 'parking' : /final/i.test(soort) ? 'einde' : 'stap' });
   }
   // Een Pocket Query laat tussenstappen met een geheime plek weg, een gewone GPX noemt ze zonder coördinaten.
-  const hulp = punten.filter((w) => !alle(w, 'cache').length), onvolledig = docs.length > 1 && hulp.length > 0 && hulp.every(plek);
+  const hulp = punten.filter((w) => !alle(w, 'cache').length), onvolledig = !hulp.length || (docs.length > 1 && hulp.every(plek))
+    || docs.some((d) => /pocket query/i.test(d.documentElement.getAttribute('creator') || ''));
   const gezien = new Set();
   for (const w of punten) {
     const detail = alle(w, 'cache')[0], type = `${tekst(w, 'type')} ${tekst(detail, 'type')}`;
@@ -1126,12 +1127,12 @@ export function leesCaches(docs, bekend = () => false) {
       gevonden: /^geocache found$/i.test(tekst(w, 'sym')) || !!alle(w, 'UserFound')[0]?.textContent.trim(),
     };
     const eigen = stappen.get(code) || [];
-    if (detail && (/^false$/i.test(detail.getAttribute('available') || '') || /^true$/i.test(detail.getAttribute('archived') || ''))) { laatWeg('niet actief'); continue; }
+    if (detail && (/^false$/i.test(detail.getAttribute('available') || '') || /^true$/i.test(detail.getAttribute('archived') || ''))) { laatWeg('niet actief'); nietActief.push(code); continue; }
     if (!punt) { laatWeg('zonder locatie'); continue; }
     if (/traditional/i.test(type)) c.soort = 'doosje';
     else if (/virtual cache/i.test(type)) c.soort = 'uitzicht';
     else if (/multi/i.test(type)) {
-      if (!isKort(c, eigen)) { laatWeg('lange of moeilijke Multi'); continue; }
+      if (!isKort(c, eigen) && !bekend(code)) { laatWeg('lange of moeilijke Multi'); continue; }
       c.soort = 'multi';
     } else if (/unknown|mystery/i.test(type)) {
       if (kenmerken.includes('challenge cache') || /\bchallenge\b/i.test(c.naam)) c.soort = 'challenge';
@@ -1155,7 +1156,28 @@ export function leesCaches(docs, bekend = () => false) {
     }
     caches.push(c);
   }
-  return { caches, nakijken, weg, wegCodes, totaal };
+  return { caches, nakijken, weg, wegCodes, nietActief, onvolledig, totaal };
+}
+
+/**
+ * Weegt een gelezen bestand af tegen wat je al hebt, zodat de volgorde van je bestanden niet uitmaakt. Een onvolledig bestand
+ * (Pocket Query) vervangt of verwijdert geen Multi of Mystery die je vollediger kent, tenzij die gevonden of niet actief is.
+ * `oud`: Map van code naar cache. `geweigerd`: codes die een volledig bestand wegliet; die lijst wordt hier bijgewerkt.
+ */
+export function weegAf(r, oud, geweigerd, bekend = () => false) {
+  if (!r.onvolledig) {
+    for (const code of r.wegCodes) if (!r.nietActief.includes(code)) geweigerd[code] = 1;
+    for (const c of [...r.caches, ...r.nakijken]) delete geweigerd[c.code];
+    return r;
+  }
+  const beter = (c) => { const o = oud.get(c.code); return o && (!o.misschienMeer || (o.stappen?.length || 0) > (c.stappen?.length || 0)); };
+  const eerder = (c) => geweigerd[c.code] && !c.opgelost && !bekend(c.code);
+  const mee = (c) => c.gevonden || !/multi|mystery/.test(c.soort) || !(beter(c) || eerder(c));
+  const caches = r.caches.filter(mee), nakijken = r.nakijken.filter(mee), weg = { ...r.weg };
+  const n = [...r.caches, ...r.nakijken].filter((c) => !mee(c) && !oud.has(c.code)).length;
+  if (n) weg['eerder al weggelaten'] = n;
+  const echt = new Set([...r.nietActief, ...nakijken.map((c) => c.code)]);
+  return { ...r, caches, nakijken, weg, wegCodes: r.wegCodes.filter((code) => echt.has(code)) };
 }
 
 /** Ligt het doosje op dit punt? Bij een onopgeloste Multi of Mystery niet, bij een uitzicht is er geen. */

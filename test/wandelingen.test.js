@@ -463,3 +463,29 @@ test('een Mystery komt op de kaart als de plaatser een vraag ter plaatse stelt; 
   assert.ok(!mag('Hoeveel treden heeft de trap? Meld het in de checker.'));
   assert.ok(!mag('Hoeveel treden heeft de trap? N51 06.(A+100) E002 39.456', { d: 5 }));
 });
+
+test('de volgorde van een lijst en een Pocket Query maakt niet uit', () => {
+  const cache = (code, soort, uitleg) => `<wpt lat="51.1" lon="2.6"><name>${code}</name><type>Geocache|${soort}</type><g:cache xmlns:g="g" available="True"><g:name>${code}</g:name><g:difficulty>1.5</g:difficulty><g:terrain>1.5</g:terrain><g:long_description>${uitleg}</g:long_description></g:cache></wpt>`;
+  const stap = (n, code, cmt, zichtbaar) => `<wpt lat="${zichtbaar ? 51.101 : 0}" lon="${zichtbaar ? 2.601 : 0}"><name>0${n}${code.slice(2)}</name><cmt>${cmt}</cmt><desc>Stap</desc><type>Waypoint|Virtual Stage</type></wpt>`;
+  const som = 'N51 06.(A+100) E002 39.456', doc = (t, maker = 'x') => new DOMParser().parseFromString(`<gpx creator="${maker}" xmlns="http://www.topografix.com/GPX/1/0">${t}</gpx>`, 'text/xml');
+  const hoofd = cache('GCDOOS', 'Traditional Cache', 'x') + cache('GCKORT', 'Multi-cache', 'x') + cache('GCLANG', 'Multi-cache', 'x') + cache('GCGEHEIM', 'Unknown Cache', som) + cache('GCINSTAP', 'Unknown Cache', 'x') + cache('GCTWIJFEL', 'Unknown Cache', som) + cache('GCTHUIS', 'Unknown Cache', `sudoku ${som}`);
+  const open = stap(1, 'GCKORT', 'Tel de ramen', 1) + stap(1, 'GCLANG', 'Tel de ramen', 1) + stap(1, 'GCGEHEIM', 'x', 1) + stap(1, 'GCINSTAP', 'x', 1);
+  const dicht = stap(2, 'GCLANG', 'x') + stap(3, 'GCLANG', 'x') + stap(2, 'GCGEHEIM', 'Welk nummer staat op de paal?') + stap(2, 'GCINSTAP', `Welk nummer staat op de paal? ${som}`);
+  const bron = { L: () => [doc(hoofd + open + dicht)], Z: () => [doc(hoofd, 'Groundspeak Pocket Query'), doc(open)], H: () => [doc(hoofd, 'Groundspeak Pocket Query')] };
+  const doe = (reeks, opgelost = []) => {
+    const kaart = new Map(), kijk = new Map(), geweigerd = {}, bekend = (code) => opgelost.includes(code);
+    for (const k of reeks) {
+      const r = S.weegAf(S.leesCaches(bron[k](), bekend), new Map([...kijk, ...kaart]), geweigerd, bekend);
+      for (const code of [...r.wegCodes, ...r.caches.map((c) => c.code)]) { kaart.delete(code); kijk.delete(code); }
+      for (const c of r.caches) kaart.set(c.code, c);
+      for (const c of r.nakijken) kijk.set(c.code, c);
+    }
+    return [[...kaart].map(([c, k]) => c + (k.stappen?.length || 0)).sort(), [...kijk.keys()].sort()];
+  };
+  const goed = [['GCDOOS0', 'GCGEHEIM2', 'GCINSTAP2', 'GCKORT1'], ['GCTWIJFEL']];
+  for (const reeks of ['L', 'LZ', 'ZL', 'LH', 'HL', 'LZL', 'ZLZ', 'HZL', 'LHZ', 'ZHL']) assert.deepEqual(doe(reeks), goed, reeks);
+  assert.deepEqual(doe('ZH'), doe('HZ'));
+  assert.deepEqual(doe('ZH'), doe('Z'));
+  assert.ok(doe('ZL', ['GCLANG'])[0].includes('GCLANG3')); // opgelost blijft
+  assert.ok(doe('LZ', ['GCLANG'])[0].some((c) => c.startsWith('GCLANG')));
+});
