@@ -169,6 +169,17 @@ export function totLijn(punt, lijn) {
   return beste;
 }
 
+/** Het punt op een lijn na zoveel meter. */
+export function puntOp(lijn, meter) {
+  let rest = meter;
+  for (let i = 1; i < lijn.length; i++) {
+    const [p, q] = [lijn[i - 1], lijn[i]], l = afstand(p, q);
+    if (l >= rest && l) return [p[0] + (q[0] - p[0]) * Math.max(0, rest) / l, p[1] + (q[1] - p[1]) * Math.max(0, rest) / l];
+    rest -= l;
+  }
+  return lijn.at(-1);
+}
+
 // ---------- Van je eigen plek naar het wandelnetwerk, over straten en paden ----------
 
 /** Straten en paden als netwerk. Drukke wegen tellen zwaarder, zodat een rustige weg voorgaat. */

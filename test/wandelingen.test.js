@@ -270,3 +270,9 @@ test('onderweg van A naar B: beginnen bij de aankomst telt niet als uitgelopen',
   const midden = S.volg(route, null, route.lijn[Math.floor(route.lijn.length * 0.6)]);
   assert.equal(midden.gelopen, midden.begin);
 });
+
+test('een punt op een lijn ligt waar totLijn het terugvindt', () => {
+  const lijn = [[2.6, 51.1], [2.61, 51.1], [2.61, 51.11]];
+  for (const m of [0, 300, 900, 1500]) assert.ok(Math.abs(S.totLijn(S.puntOp(lijn, m), lijn).langs - m) < 2);
+  assert.deepEqual(S.puntOp(lijn, 1e6), [2.61, 51.11]);
+});

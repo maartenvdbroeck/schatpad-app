@@ -128,6 +128,7 @@ function tekenKaart(data) {
   kaart.on('click', (e) => { // alleen dicht bij een genummerd knooppunt
     const { knoop } = S.dichtsteKnoop(net, [e.latlng.lng, e.latlng.lat], (k) => k.nr), [x, y] = net.knopen[knoop].punt;
     if (kaart.latLngToContainerPoint([y, x]).distanceTo(e.containerPoint) <= 28) kiesKnoop(knoop);
+    else tikLijn(e.latlng);
   });
   kleurKaart();
   schik();
@@ -184,6 +185,7 @@ function kiesbaar() {
 const PLEK = 'schatpad-plek'; // PLEK staat in sessionStorage: weg zodra je de app sluit
 function tekenRoute(inBeeld) {
   if (onderweg) inBeeld = false; // de kaart volgt jou
+  vergeetWijzer();
   const w = beleef ? null : lijst[gekozen];
   const lijn = (beleef ? beleef.lijn : w ? S.lijnVan(net, w) : []).map(([x, y]) => [y, x]);
   lagen.rand.setLatLngs(lijn);
@@ -250,6 +252,77 @@ function vulPunten() {
 const hoofd = (t) => t[0].toUpperCase() + t.slice(1);
 const huidige = () => (beleef ? null : lijst[gekozen] || null);
 const eigenVan = (v, k) => (k.code !== undefined ? v.code === k.code : v.knoop === k.knoop);
+
+// ---------- Afstand en tijd op de lijn ----------
+
+const bodem = (t) => (t.onverhard === null ? '' : t.onverhard >= 67 ? 'onverhard' : t.onverhard >= 33 ? 'half verhard' : 'verhard');
+let wijzer = null; // het punt op je wandeling dat je aanwijst
+
+/** Wat er te zeggen is over een punt op je wandeling. */
+function leesPunt(w, route, langs) {
+  const n = Math.min(Math.max(1, route.knopen.findIndex((k) => k.langs >= langs)) - 1, w.trajecten.length - 1);
+  const rest = route.lengte - langs;
+  return langs < 20 ? ['Het begin', `Hele wandeling: ${km(route.lengte)} km, ${minuten(route.lengte)}`]
+    : rest < 20 ? ['Het einde', `Na ${km(route.lengte)} km, ${minuten(route.lengte)}`]
+      : [`Na ${ver(langs)}, ${minuten(langs)}`, samen([`Nog ${ver(rest)}, ${minuten(rest)}`, bodem(net.trajecten[w.trajecten[n]])])];
+}
+function wijs(punt) {
+  const p = [punt[1], punt[0]];
+  wijzer = wijzer ? wijzer.setLatLng(p) : L.circleMarker(p, { pane: 'ik', radius: 8, weight: 3, interactive: false });
+  wijzer.setStyle({ color: kleur('papier'), fillColor: kleur('inkt'), fillOpacity: 1 }).addTo(kaart);
+}
+function vergeetWijzer() { wijzer?.remove(); kaart.closePopup(); }
+
+/** Een tik op je wandeling, of op een ander stuk van het netwerk, toont afstand en tijd. */
+function tikLijn({ lng, lat }) {
+  vergeetWijzer();
+  if (onderweg || beleef) return;
+  const w = huidige(), punt = [lng, lat], bereik = 18 * 40075017 * Math.cos(lat * Math.PI / 180) / 2 ** (kaart.getZoom() + 8);
+  const wolk = (plek, kop, tekst) => L.popup({ closeButton: false, autoPanPadding: [12, 12], offset: [0, -4], className: 'wolk' })
+    .setLatLng([plek[1], plek[0]]).setContent(el('div', {}, el('b', { textContent: kop }), el('span', { textContent: tekst }))).openOn(kaart);
+  if (w) {
+    const route = S.maakRoute(net, w), { meter, langs } = S.totLijn(punt, route.lijn);
+    if (meter <= bereik) {
+      const plek = S.puntOp(route.lijn, langs), schuif = $('schuif');
+      wijs(plek);
+      wolk(plek, ...leesPunt(w, route, langs));
+      if (schuif) { schuif.value = Math.round(langs); $('schuiftekst').textContent = leesPunt(w, route, langs).join('. '); }
+      return;
+    }
+  }
+  let beste = { meter: bereik };
+  for (const t of net.trajecten) { const d = S.totLijn(punt, t.lijn); if (d.meter < beste.meter) beste = { ...d, t }; }
+  if (!beste.t) return;
+  const { t } = beste, namen = [t.a, t.b].map((i) => net.knopen[i].nr);
+  wolk(S.puntOp(t.lijn, beste.langs), namen.every(Boolean) ? `Tussen ${namen[0]} en ${namen[1]}` : 'Stuk van het netwerk', samen([`${ver(t.lengte)}, ${minuten(t.lengte)}`, bodem(t)]));
+}
+
+/** Het verloop van je wandeling in één strook, met een schuif die het punt op de kaart aanwijst. */
+function verloop(w) {
+  const route = S.maakRoute(net, w), lengte = Math.round(route.lengte);
+  const strook = el('div', { className: 'strook', ariaHidden: 'true' }, ...w.trajecten.map((t, i) => {
+    const deel = el('i', { className: bodem(net.trajecten[t]).replace(' ', '-') || 'onbekend' });
+    deel.style.flexGrow = route.knopen[i + 1].langs - route.knopen[i].langs;
+    return deel;
+  }));
+  for (const { langs } of S.cachesLangs(route.lijn, w.caches.map((i) => staat.caches[i]), Infinity)) {
+    const ruit = el('b');
+    ruit.style.left = `${100 * langs / route.lengte}%`;
+    strook.append(ruit);
+  }
+  const tekst = el('output', { id: 'schuiftekst', textContent: 'Schuif, of tik op de lijn op de kaart, voor afstand en tijd.' });
+  const schuif = el('input', { type: 'range', id: 'schuif', min: 0, max: lengte, step: 10, value: 0, ariaLabel: 'Punt op de wandeling' });
+  schuif.addEventListener('input', () => {
+    const langs = Number(schuif.value), regels = leesPunt(w, route, langs);
+    kaart.closePopup();
+    wijs(S.puntOp(route.lijn, langs));
+    tekst.textContent = regels.join('. ');
+    schuif.setAttribute('aria-valuetext', tekst.textContent);
+  });
+  const soorten = ['onverhard', 'half verhard', 'verhard'].filter((s) => w.trajecten.some((t) => bodem(net.trajecten[t]) === s));
+  return el('div', { className: 'verloop' }, el('div', { className: 'baan' }, strook, schuif), tekst,
+    el('p', { className: 'uitleg' }, ...soorten.map((s) => el('span', {}, el('i', { className: s.replace(' ', '-') }), s))));
+}
 
 /** Wat je met een knooppunt kunt doen. Een tik op de kaart verandert dus nooit meteen iets. */
 function kiesKnoop(i) {
@@ -440,6 +513,7 @@ function detail(w) {
     begin.addEventListener('click', () => startWandeling());
     d.append(begin);
   }
+  d.append(verloop(w));
   d.append(el('ol', { className: 'knooprij', ariaLabel: 'Volg deze knooppunten' }, ...w.knopen.map((i) => net.knopen[i]).map(({ nr: n, eigen }) => (n ? el('li', { className: 'bord', textContent: n }) : eigen !== undefined ? el('li', { className: 'bord eigen', textContent: '◆', title: 'Cache die je toevoegde', ariaLabel: 'toegevoegde cache' }) : el('li', { className: 'bord leeg', title: 'Splitsing zonder nummer', ariaLabel: 'splitsing zonder nummer' })))));
   if (w.knopen.some((i) => net.knopen[i].eigen !== undefined)) d.append(el('p', { className: 'zacht', textContent: 'Een ruit is een cache die je toevoegde. Daar staan geen bordjes: volg de rode lijn over straten en paden.' }));
   if (w.knopen.some((i) => !net.knopen[i].nr && net.knopen[i].eigen === undefined)) d.append(el('p', { className: 'zacht', textContent: 'Een stip is een splitsing zonder nummer. Volg daar de rode lijn op de kaart.' }));

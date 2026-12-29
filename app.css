@@ -26,7 +26,7 @@
   --k-straat: light-dark(#fffdf8, #3f443a);
   --k-weg: light-dark(#e6c795, #6e5c3c);
   --k-tram: light-dark(#8b8f88, #8a8e84);
-  --k-net: light-dark(#6f8a6e, #8fae8c);
+  --k-net: light-dark(#56714f, #8fae8c);
 }
 :root[data-theme=light] { color-scheme: light; }
 :root[data-theme=dark] { color-scheme: dark; }
@@ -84,6 +84,24 @@ ol { list-style: none; margin: 0; padding: 0; }
 .bord { display: grid; place-items: center; min-width: 32px; height: 32px; padding: 3px 5px 0; border-radius: 50px; background: var(--route); color: var(--op-route); font-weight: 700; font-size: 15px; line-height: 1; }
 .bord.leeg { min-width: 14px; width: 14px; height: 14px; padding: 0; align-self: center; }
 .detail p { margin: 0 0 10px; }
+/* Het verloop van de wandeling */
+.verloop { margin: 14px 0 12px; }
+.baan { position: relative; height: 44px; }
+.strook { position: absolute; inset: 15px 0; display: flex; gap: 2px; }
+.strook i { min-width: 2px; border-radius: 3px; }
+:is(.strook, .uitleg) i { background: var(--lijn); }
+:is(.strook, .uitleg) i.onverhard { background: var(--k-net); }
+:is(.strook, .uitleg) i.half-verhard { background: repeating-linear-gradient(90deg, var(--k-net) 0 5px, var(--k-tram) 5px 10px); }
+:is(.strook, .uitleg) i.verhard { background: var(--k-tram); }
+.strook b { position: absolute; top: -9px; width: 9px; height: 9px; margin-left: -5px; rotate: 45deg; background: var(--cache); }
+#schuif { position: absolute; inset: 0 -11px; width: calc(100% + 22px); height: 44px; margin: 0; appearance: none; background: none; cursor: pointer; touch-action: pan-y; }
+#schuif::-webkit-slider-thumb { appearance: none; width: 22px; height: 22px; border-radius: 50%; border: 3px solid var(--papier); background: var(--inkt); box-shadow: 0 0 0 1px var(--inkt); }
+#schuif::-moz-range-thumb { width: 16px; height: 16px; border-radius: 50%; border: 3px solid var(--papier); background: var(--inkt); box-shadow: 0 0 0 1px var(--inkt); }
+#schuiftekst { display: block; font-variant-numeric: tabular-nums; min-height: 1.5em; }
+.detail .uitleg { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 4px 0 0; font-size: 14px; color: var(--zacht); }
+.uitleg i { display: inline-block; width: 18px; height: 8px; border-radius: 3px; margin-right: 6px; }
+.wolk span { display: block; }
+.wolk .leaflet-popup-content { margin: 10px 14px; font: 15px/1.4 inherit; }
 .haltes { margin: 0 0 12px; display: grid; gap: 6px; }
 .haltes li { display: grid; grid-template-columns: 32px 1fr; gap: 10px; align-items: center; }
 .bron { font-size: 14px; color: var(--zacht); }
