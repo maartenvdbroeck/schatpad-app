@@ -62,6 +62,7 @@
       <select id="volgorde" aria-label="Wat komt bovenaan?" hidden><option value="caches">Meeste caches eerst</option><option value="natuur">Meeste natuur eerst</option></select>
     </div>
     <p class="zacht" id="nogleeg" hidden>Met de knop Caches op de kaart voeg je je geocaches toe.</p>
+    <button type="button" id="terugnaar" hidden>Terug naar je eigen wandeling</button>
     <ol id="lijst"></ol>
     <button type="button" id="meer" hidden>Toon meer wandelingen</button>
     <details id="mijnvak" hidden>
@@ -115,6 +116,14 @@
     <label id="margevak" for="marge" hidden>Zo ver mag een cache van het pad liggen
       <select id="marge"><option value="50">50 meter</option><option value="100" selected>100 meter</option><option value="200">200 meter</option></select>
     </label>
+    <fieldset id="filtervak" hidden>
+      <legend>Toon alleen</legend>
+      <div class="filters">
+        <label for="fmoeilijk">Moeilijkheid<select id="fmoeilijk"><option value="0">alles</option><option value="1.5">tot 1,5</option><option value="2">tot 2</option><option value="3">tot 3</option></select></label>
+        <label for="fterrein">Terrein<select id="fterrein"><option value="0">alles</option><option value="1.5">tot 1,5</option><option value="2">tot 2</option><option value="3">tot 3</option></select></label>
+        <label for="fgroot">Grootte<select id="fgroot"><option value="0">alles</option><option value="1">niet heel klein</option></select></label>
+      </div>
+    </fieldset>
     <details id="verborgenvak" hidden>
       <summary id="verborgenkop"></summary>
       <ol class="schatten" id="verborgen"></ol>

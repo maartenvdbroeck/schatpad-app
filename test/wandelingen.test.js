@@ -260,3 +260,13 @@ test('een wandeling als code komt precies gelijk terug, ook als het netwerk ande
   }
   for (const fout of ['', 'abc', 'zzzzzzz'.repeat(3), '<script>']) assert.equal(S.uitCode(net, fout), null);
 });
+
+test('onderweg van A naar B: beginnen bij de aankomst telt niet als uitgelopen', () => {
+  const w = S.vanNaar(net, start, halte(31, 2.62, 51.115), 2000, 6000).wandelingen[0], route = S.maakRoute(net, w);
+  let s = S.volg(route, null, route.lijn.at(-1));
+  assert.ok(s.gedraaid && s.gelopen < 5);
+  for (const p of [...route.lijn].reverse()) s = S.volg(s.route, s, p);
+  assert.ok(s.gelopen - s.begin > route.lengte - 40);
+  const midden = S.volg(route, null, route.lijn[Math.floor(route.lijn.length * 0.6)]);
+  assert.equal(midden.gelopen, midden.begin);
+});

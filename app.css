@@ -206,3 +206,7 @@ body.onderweg #kaart { position: relative; flex: 1; height: auto; min-height: 0;
 #owmelding.let { background: var(--route); color: var(--op-route); }
 body.onderweg #toost { bottom: auto; top: max(12px, env(safe-area-inset-top, 0px)); max-width: calc(100vw - 90px); left: 12px; translate: none; }
 .wandeling .gedaan { color: var(--k-net); font-weight: 700; }
+#terugnaar { margin-bottom: 10px; }
+#filtervak { margin-top: 14px; }
+.filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 8px; }
+.filters label { display: grid; gap: 4px; }

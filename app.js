@@ -22,22 +22,38 @@ function bewaard() {
 // De caches staan apart: ze zijn groot en veranderen zelden. Zo blijft loggen vlot.
 let cachesBewaard = null;
 function bewaar() {
-  const { caches, ...rest } = staat;
+  const { caches, apart, ...rest } = staat;
   const goed = schrijf(OPSLAG, rest);
   if (cachesBewaard === caches) return goed;
-  if (schrijf(`${OPSLAG}-caches`, caches)) { cachesBewaard = caches; return goed; }
+  if (schrijf(`${OPSLAG}-caches`, [...caches, ...apart])) { cachesBewaard = caches; return goed; }
   // Te weinig plaats: de uitleg van gewone caches kan het best gemist worden.
   localStorage.removeItem(`${OPSLAG}-caches`);
-  staat.caches = caches.map((c) => (c.soort === 'doosje' ? { ...c, uitleg: undefined, teGroot: true } : c));
+  const kaal = (c) => (c.soort === 'doosje' ? { ...c, uitleg: undefined, teGroot: true } : c);
+  staat.caches = caches.map(kaal);
+  staat.apart = apart.map(kaal);
   cachesBewaard = staat.caches;
-  if (schrijf(`${OPSLAG}-caches`, staat.caches)) return goed;
+  if (schrijf(`${OPSLAG}-caches`, [...staat.caches, ...staat.apart])) return goed;
   cachesBewaard = null;
   return false;
 }
-const staat = { soort: 'rondje', km: '3-5', van: null, naar: null, marge: 100, volgorde: 'caches', log: {}, oplossingen: {}, verborgen: {}, wandelingen: [], ...bewaard() };
+const staat = { soort: 'rondje', km: '3-5', van: null, naar: null, marge: 100, volgorde: 'caches', log: {}, oplossingen: {}, verborgen: {}, wandelingen: [], filter: {}, ...bewaard(), apart: [] };
 for (const c of staat.caches) if (c.begin) staat.oplossingen[c.code] ??= c.punt; // uit oudere versies
 const nietOplosbaar = staat.caches.filter((c) => !S.oplosbaar(c)).length; // bewaard door een versie met een ruimere regel
 if (nietOplosbaar) staat.caches = staat.caches.filter(S.oplosbaar);
+
+/** Past een cache bij je filter? Wat niet in het bestand staat, telt als passend. */
+function past({ soort, moeilijkheid, terrein, grootte }) {
+  const { moeilijk, terrein: grond, groot } = staat.filter;
+  return soort === 'uitzicht' || !((moeilijk && Number(moeilijkheid) > moeilijk) || (grond && Number(terrein) > grond) || (groot && /^(nano|micro)$/i.test(grootte || '')));
+}
+/** Verdeelt alle caches in wat op de kaart komt en wat je filter opzij houdt. */
+function filter() {
+  const alle = [...staat.caches, ...staat.apart];
+  staat.caches = alle.filter(past);
+  staat.apart = alle.filter((c) => !past(c));
+}
+filter();
+cachesBewaard = nietOplosbaar ? null : staat.caches;
 
 const haal = async (pad) => {
   const r = await fetch(pad);
@@ -341,6 +357,7 @@ function zetPlek(nieuw) {
 function zoek({ inBeeld = true, vorige = null } = {}) {
   const [min, max] = staat.km.split('-').map((k) => k * 1000);
   buitenBereik = null;
+  if (!vorige) delete staat.terugNaar; // je koos iets anders
   let gevonden = [];
   // Vanaf je eigen plek zoeken we verder weg als er vlakbij geen rondje is.
   if (staat.soort === 'rondje') for (const straal of aanloop ? [1000, 2500, 5000] : [1000]) if (!gevonden.length) gevonden = S.rondjes(net, staat.van, min, max, straal);
@@ -386,6 +403,7 @@ function kop() {
 
 function toonLijst() {
   $('lijstkop').textContent = kop();
+  $('terugnaar').hidden = !staat.terugNaar;
   const gedaan = new Map(staat.wandelingen.filter((b) => b.gedaan.length).map((b) => [sleutelVan(b.code), b]));
   $('lijst').replaceChildren(...lijst.slice(0, getoond).map((w, i) => {
     const open = i === gekozen && !beleef;
@@ -401,7 +419,7 @@ function toonLijst() {
     const extra = telExtra(w.extra.map((n) => staat.caches[n]));
     if (extra) knop.append(el('small', { textContent: `Ook langs de route: ${extra}` }));
     knop.setAttribute('aria-expanded', open);
-    knop.addEventListener('click', () => { gekozen = i; beleef = null; toonLijst(); toonBelevingen(); tekenRoute(true); });
+    knop.addEventListener('click', () => { if (i !== gekozen) delete staat.terugNaar; gekozen = i; beleef = null; toonLijst(); toonBelevingen(); tekenRoute(true); });
     const li = el('li', { className: open ? 'gekozen' : '' }, knop);
     if (open) li.append(detail(w));
     return li;
@@ -456,7 +474,7 @@ function deelKnop(w) {
     noteer('Wandeling delen');
     const klaar = w.via?.some((v) => v.code !== undefined) ? ' Caches die je toevoegde, gaan niet mee.' : '';
     try {
-      if (navigator.share) { await navigator.share({ title: 'Schatpad', text: `Wandeling van ${km(w.lengte)} km langs ${korteNaam(w.knopen)}`, url }); if (klaar) toost(klaar.trim(), 6000); return; }
+      if (navigator.share) { await navigator.share({ title: 'Schatpad', text: `Wandeling van ${km(S.uitCode(net, netCode(w)).lengte)} km langs ${korteNaam(w.knopen)}`, url }); if (klaar) toost(klaar.trim(), 6000); return; }
       await navigator.clipboard.writeText(url);
       toost(`De link is gekopieerd.${klaar}`, 6000);
     } catch (e) { if (e.name !== 'AbortError') toost('Delen lukt niet in deze browser.', 6000); }
@@ -521,19 +539,23 @@ async function openCode(code, via = []) {
   return true;
 }
 
+async function naarEigen() {
+  const { code, via } = staat.terugNaar;
+  delete staat.terugNaar;
+  await openCode(code, via);
+}
+
 async function openLink() {
   const code = location.hash.match(/^#w=([0-9a-z]+)$/)?.[1];
   if (!code) return;
   if (onderweg) { toost('Stop eerst je wandeling om de gedeelde wandeling te openen.', 8000); return; }
   history.replaceState(history.state, '', location.pathname + location.search);
-  const oud = { soort: staat.soort, van: staat.van, naar: staat.naar, aanloop, w: huidige() };
+  const w = huidige(), oud = staat.terugNaar || (w && { code: S.naarCode(net, w.basis || w), via: w.via || [], km: w.lengte });
   if (!await openCode(code)) return;
-  toost(`Gedeelde wandeling van ${km(huidige().lengte)} km.`, 15000, () => {
-    Object.assign(staat, { soort: oud.soort, van: oud.van, naar: oud.naar });
-    $(`soort-${oud.soort}`).checked = true;
-    zetPlek(oud.aanloop);
-    zoek({ vorige: oud.w });
-  }, 'Naar je eigen wandeling');
+  staat.terugNaar = oud;
+  bewaar();
+  toonLijst();
+  toost(`Gedeelde wandeling van ${km(huidige().lengte)} km.`, 6000);
 }
 
 // ---------- Tijdelijke belevingswandelingen ----------
@@ -600,24 +622,24 @@ function telExtra(caches) {
 
 let laatsteFout = '';
 function toonCaches(fout) {
-  const n = staat.caches.length, per = (...s) => staat.caches.filter((c) => s.includes(c.soort || 'doosje')).length;
+  const n = staat.caches.length + staat.apart.length, per = (...s) => staat.caches.filter((c) => s.includes(c.soort || 'doosje')).length;
   const oud = n && staat.caches.some((c) => !c.soort);
   $('cachestand').className = fout ? 'fout' : '';
   laatsteFout = fout || '';
   $('cachestand').textContent = (fout ? `${fout} ` : '') + (n
-    ? `Op de kaart: ${samen([tel(per('doosje'), 'gewone cache', 'gewone caches'), tel(per('challenge'), 'challenge', 'challenges'), tel(per('multi'), 'korte Multi', "korte Multi's"), tel(per('mystery'), 'Mystery', "Mystery's"), tel(per('uitzicht'), 'uitzichtpunt', 'uitzichtpunten')])}.${staat.overgeslagen || ''}${oud ? ' Kies je bestand opnieuw om ook uitzichtpunten en caches met een opdracht te zien.' : ''}`
+    ? `Op de kaart: ${samen([tel(per('doosje'), 'gewone cache', 'gewone caches'), tel(per('challenge'), 'challenge', 'challenges'), tel(per('multi'), 'korte Multi', "korte Multi's"), tel(per('mystery'), 'Mystery', "Mystery's"), tel(per('uitzicht'), 'uitzichtpunt', 'uitzichtpunten')])}.${staat.apart.length ? ` Je filter houdt er ${staat.apart.length} opzij.` : ''}${staat.overgeslagen || ''}${oud ? ' Kies je bestand opnieuw om ook uitzichtpunten en caches met een opdracht te zien.' : ''}`
     : fout ? '' : 'Voeg je eigen geocaches toe met een GPX-bestand uit c:geo of een andere app, dan kiest Schatpad de wandeling met de meeste caches. Het bestand blijft op dit toestel.');
   $('nogleeg').hidden = !!n;
   if (fout) toost(fout, 12000); // de Geocaches staan in een apart venster
-  const echt = n - per('uitzicht');
+  const echt = staat.caches.length - per('uitzicht');
   if ($('kaartbestand')) {
-    $('kaartbestand').lastChild.textContent = tel(echt, 'cache', 'caches') || 'Caches';
+    $('kaartbestand').lastChild.textContent = staat.apart.length ? `${echt} van ${echt + staat.apart.length} caches` : tel(echt, 'cache', 'caches') || 'Caches';
     $('kaartbestand').firstChild.style.display = n ? 'none' : '';
   }
   $('uitlegexport').hidden = $('uitlegandere').hidden = !!n;
   $('bestandtekst').textContent = n ? 'Nieuw bestand kiezen' : 'Cachebestand kiezen';
   $('wis').hidden = !n;
-  $('margevak').hidden = !n;
+  $('margevak').hidden = $('filtervak').hidden = !n;
   toonLog();
   toonVerborgen();
   toonMijn();
@@ -775,6 +797,7 @@ function toonWeer(code) {
   const c = staat.verborgen[code];
   delete staat.verborgen[code];
   if (!staat.caches.some((k) => k.code === code)) staat.caches = [...staat.caches, c];
+  filter();
   naVerbergen();
 }
 function naVerbergen() {
@@ -862,6 +885,7 @@ async function verwerk(bestand, naam) {
         if (!staat.wandelingen.some((x) => x.code === b.code)) staat.wandelingen.push(b);
       }
       staat.caches = staat.caches.map(metOplossing);
+      staat.apart = staat.apart.map(metOplossing);
       terug = `Logboek teruggezet: ${tel(n, 'cache', 'caches')}.`;
       zoek({ inBeeld: false, vorige: lijst[gekozen] });
     } catch { toonCaches(`${naam} is geen logboek van Schatpad.`); }
@@ -889,6 +913,8 @@ async function verwerk(bestand, naam) {
     ...c,
     ...(c.uitleg !== undefined ? { uitleg: leesUitleg(c.uitleg), stappen: c.stappen.map((s) => ({ ...s, uitleg: leesUitleg(s.uitleg) })) } : {}),
   }));
+  staat.apart = [];
+  filter();
   staat.overgeslagen = ` In het bestand stonden er ${totaal}.${redenen ? ` Weggelaten: ${redenen}.` : ''}`;
   zoek({ inBeeld: false, vorige: lijst[gekozen]?.via ? lijst[gekozen] : null }); // wat je zelf uitbreidde, blijft staan
   // Laat meteen alle caches zien, ook als ze niet langs de gekozen wandeling liggen.
@@ -1059,7 +1085,7 @@ async function houdSchermAan() {
 
 function startWandeling(verder = null) {
   if (!huidige()) return;
-  onderweg = { volgt: true, buiten: 0, dichtbij: new Set(), over: new Set(), begonnen: verder?.begonnen || Date.now() };
+  onderweg = { volgt: true, buiten: 0, dichtbij: new Set(), over: new Set(), geteld: !!verder?.geteld, begonnen: verder?.begonnen || Date.now() };
   if (!verder) schrijf(ONDERWEG, { begonnen: onderweg.begonnen });
   if (!history.state?.onderweg) history.pushState({ onderweg: true }, ''); // de terugknop stopt de wandeling
   scrollTo(0, 0);
@@ -1100,8 +1126,7 @@ function stapOnderweg() {
   if (vaag > 100) { toonOnderweg(`Je locatie is maar op ${ver(vaag)} juist. Even wachten op een beter signaal.`); return; }
   o.stand = S.volg(o.stand?.route || o.route, o.stand, punt);
   if (o.stand.gedraaid) { o.keer = !o.keer; legCaches(); toost('Je loopt de andere kant op. Schatpad draait mee.', 6000); }
-  const { langs, gelopen, top, op } = o.stand;
-  schrijf(ONDERWEG, { begonnen: o.begonnen, keer: !!o.keer, stand: { langs, gelopen, top, op } });
+  bewaarStand();
   // Van de route: pas na drie metingen, met een marge voor onnauwkeurige gps.
   const buiten = o.stand.op && o.stand.meter > 40 + vaag;
   o.buiten = buiten ? o.buiten + 1 : 0;
@@ -1115,6 +1140,11 @@ function stapOnderweg() {
 }
 
 const BIJ = 40; // zo dicht bij een cache ben je er
+function bewaarStand() {
+  const { begonnen, keer, geteld, stand: { langs, gelopen, top, op, begin } } = onderweg;
+  schrijf(ONDERWEG, { begonnen, keer: !!keer, geteld: !!geteld, stand: { langs, gelopen, top, op, begin } });
+}
+
 function volgendeCache() {
   const { stand, caches: rij = [], route, bij, over } = onderweg, open = rij.filter((c) => !staat.log[c.code] && !over.has(c.code));
   const hier = open.find((c) => c.code === bij); // waar je net was, blijft staan tot je hem logt, overslaat of 300 m verder bent
@@ -1126,14 +1156,14 @@ function volgendeCache() {
 
 function toonOnderweg(melding = '') {
   const { stand, route, buiten } = onderweg, knopen = (stand?.route || route).knopen;
-  const op = stand?.op, gelopen = Math.max(0, stand?.gelopen || 0), klaar = op && gelopen > route.lengte - 30 && gelopen > 200;
+  const op = stand?.op, gelopen = Math.max(0, stand?.gelopen || 0), gewandeld = Math.max(0, gelopen - (stand?.begin || 0)), klaar = op && gelopen > route.lengte - 30 && gewandeld > 200;
   const doel = !op ? knopen[0] : knopen.map((k) => ({ ...k, m: S.nogTot(stand, k.langs) })).filter((k) => k.m > 12).sort((a, b) => a.m - b.m)[0] || knopen.at(-1);
   const { nr, eigen } = net.knopen[doel.i];
   $('owbord').textContent = klaar ? '✓' : nr || (eigen !== undefined ? '◆' : '');
   $('owbord').className = `bord ${klaar || nr ? '' : eigen !== undefined ? 'eigen' : 'leeg'}`;
   const gevonden = huidige() ? onderweg.caches.filter((c) => staat.log[c.code] && Date.parse(staat.log[c.code].op) >= onderweg.begonnen).length : 0;
   $('owafstand').textContent = klaar ? 'Je bent er!' : !stand ? 'Zoekt je locatie…' : op ? ver(doel.m ?? 0) : ver(stand.meter);
-  $('owrest').textContent = klaar ? `${km(route.lengte)} km gewandeld${gevonden ? `, ${tel(gevonden, 'cache', 'caches')} gevonden` : ''}`
+  $('owrest').textContent = klaar ? `${km(gewandeld)} km gewandeld${gevonden ? `, ${tel(gevonden, 'cache', 'caches')} gevonden` : ''}`
     : !stand ? `Wandeling van ${km(route.lengte)} km` : !op ? 'tot je wandeling, in vogelvlucht'
       : `tot ${nr ? `knooppunt ${nr}` : eigen !== undefined ? 'de cache' : 'de splitsing zonder nummer'}. Nog ${km(Math.max(0, route.lengte - gelopen))} km.`;
   const van = op && buiten >= 3, weg = !klaar && stand && laatste && (van || !op) && stand.terugpunt ? S.richting(laatste.punt, stand.terugpunt) : null;
@@ -1158,7 +1188,13 @@ function toonOnderweg(melding = '') {
     $('owgevonden').ariaLabel = `${c.naam}: markeer als gevonden`;
   }
   onderweg.nu = c;
-  if (klaar && !onderweg.klaar) { onderweg.klaar = true; onthoud(huidige(), true); tril([200, 100, 200]); noteer('Wandeling klaar'); }
+  if (klaar && !onderweg.geteld) {
+    onderweg.geteld = true;
+    bewaarStand();
+    tril([200, 100, 200]);
+    if (gewandeld > 0.6 * route.lengte) onthoud(huidige(), true); // halverwege instappen telt niet als gedaan
+    noteer('Wandeling klaar');
+  }
 }
 
 function knoppenOnderweg() {
@@ -1270,10 +1306,20 @@ async function start() {
   $('marge').addEventListener('change', () => { staat.marge = Number($('marge').value); zoek({ inBeeld: false, vorige: lijst[gekozen]?.via ? lijst[gekozen] : null }); });
   $('bestand').addEventListener('change', (e) => { const f = e.target.files[0]; if (f) importeer(f); });
   $('bestand').addEventListener('click', (e) => { e.target.value = ''; }); // zo kun je hetzelfde bestand opnieuw kiezen
-  $('wis').addEventListener('click', () => { const { caches, overgeslagen } = staat, w = lijst[gekozen];
-    staat.caches = []; staat.overgeslagen = ''; noteer('Caches gewist'); zoek({ inBeeld: false, vorige: w });
-    toost('Je caches zijn gewist. Je logboek en oplossingen blijven.', 8000, () => { Object.assign(staat, { caches, overgeslagen }); zoek({ inBeeld: false, vorige: w }); });
+  $('wis').addEventListener('click', () => { const { caches, apart, overgeslagen } = staat, w = lijst[gekozen];
+    staat.caches = []; staat.apart = []; staat.overgeslagen = ''; noteer('Caches gewist'); zoek({ inBeeld: false, vorige: w });
+    toost('Je caches zijn gewist. Je logboek en oplossingen blijven.', 8000, () => { Object.assign(staat, { caches, apart, overgeslagen }); zoek({ inBeeld: false, vorige: w }); });
   });
+  $('terugnaar').addEventListener('click', naarEigen);
+  for (const [id, naam] of [['fmoeilijk', 'moeilijk'], ['fterrein', 'terrein'], ['fgroot', 'groot']]) {
+    $(id).value = String(staat.filter[naam] || 0);
+    $(id).addEventListener('change', () => {
+      staat.filter = { ...staat.filter, [naam]: Number($(id).value) };
+      filter();
+      zoek({ inBeeld: false, vorige: huidige() });
+      noteer('Filter gewijzigd');
+    });
+  }
   $('meer').addEventListener('click', () => { getoond += 12; toonLijst(); });
   addEventListener('dragover', (e) => e.preventDefault());
   addEventListener('drop', (e) => { e.preventDefault(); const f = e.dataTransfer.files[0]; if (f) importeer(f); });

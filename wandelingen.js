@@ -468,18 +468,20 @@ export function volg(route, stand, punt) {
     if (!beste || meter + straf < beste.score) beste = { score: meter + straf, meter, langs };
   }
   const { langs } = beste || stand, op = !!beste && beste.meter <= 50, meter = op ? beste.meter : dichtst;
-  if (!op || !stand?.op) return { route, meter, terugpunt, kwijt: op ? 0 : kwijt + 1, langs: op ? langs : stand?.langs ?? 0, op: stand?.op || op, gelopen: stand?.gelopen ?? (rond ? 0 : langs), top: stand?.top ?? 0 };
+  // Van A naar B, maar je begint bij B: dan loop je de route andersom.
+  if (op && !stand?.op && !rond && langs > lengte - 150 && lengte > 400) return { route: keerOm(route), meter, langs: lengte - langs, op: true, gelopen: lengte - langs, top: 0, begin: lengte - langs, gedraaid: true };
+  if (!op || !stand?.op) return { route, meter, terugpunt, begin: stand?.begin ?? (op && !rond ? langs : 0), kwijt: op ? 0 : kwijt + 1, langs: op ? langs : stand?.langs ?? 0, op: stand?.op || op, gelopen: stand?.gelopen ?? (rond ? 0 : langs), top: stand?.top ?? 0 };
   const gelopen = stand.gelopen + stap(langs), top = Math.max(stand.top, gelopen);
   const terug = top - gelopen, begin = top < 60;
   if (terug > 60 && verderop && verderop.meter <= meter + 15 && stap(verderop.langs) >= terug) {
     const nieuw = stand.gelopen + stap(verderop.langs);
-    return { route, meter, langs: verderop.langs, op: true, gelopen: nieuw, top: Math.max(top, nieuw) };
+    return { route, meter, langs: verderop.langs, op: true, gelopen: nieuw, top: Math.max(top, nieuw), begin: stand.begin };
   }
   if (rond && terug > (begin ? 80 : 150)) { // je loopt echt de andere kant op
     const nieuw = begin ? -gelopen : lengte - gelopen;
-    return { route: keerOm(route), meter, langs: lengte - langs, op: true, gelopen: nieuw, top: nieuw, gedraaid: true };
+    return { route: keerOm(route), meter, langs: lengte - langs, op: true, gelopen: nieuw, top: nieuw, begin: 0, gedraaid: true };
   }
-  return { route, meter, langs, op: true, gelopen, top };
+  return { route, meter, langs, op: true, gelopen, top, begin: stand.begin };
 }
 
 /** De richting van het ene naar het andere punt: graden met de klok mee vanaf het noorden, en in woorden. */
