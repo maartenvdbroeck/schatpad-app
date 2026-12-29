@@ -97,8 +97,8 @@ ol { list-style: none; margin: 0; padding: 0; }
 .hoogte { display: block; width: 100%; margin-bottom: -13px; }
 .hoogte path { fill: var(--zacht); opacity: .5; }
 .baan { position: relative; height: 44px; }
-.strook { position: absolute; inset: 15px 0; display: flex; gap: 2px; }
-.strook i { min-width: 2px; border-radius: 3px; }
+.strook { position: absolute; inset: 15px 0; display: flex; gap: 1px; overflow: clip; overflow-clip-margin: 12px; }
+.strook i { min-width: 1px; border-radius: 3px; }
 :is(.strook, .uitleg) i { background: var(--lijn); }
 :is(.strook, .uitleg) i.onverhard { background: var(--k-net); }
 :is(.strook, .uitleg) i.half-verhard { background: repeating-linear-gradient(90deg, var(--k-net) 0 5px, var(--k-tram) 5px 10px); }

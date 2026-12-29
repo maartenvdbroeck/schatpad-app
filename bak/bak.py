@@ -303,6 +303,37 @@ class Raster:
         return bool(a[min(s.h - 1, int((y - (v[1] * BY - 90)) / BY * s.h)), min(s.b - 1, int((x - (v[0] * BX - 180)) / BX * s.b))])
 
 
+class Vlakken:
+    """Vlakken zelf in plaats van een raster: een pad dat vlak naast een bos loopt, mag niet als natuur tellen."""
+
+    def __init__(s, vakken):
+        s.vak, s.vorm = {v: [] for v in vakken}, []
+
+    def vlak(s, buiten, binnen):
+        if len(buiten) < 4:
+            return
+        xs, ys = [q[0] for q in buiten], [q[1] for q in buiten]
+        (a, b), (c, d) = vak(min(xs), min(ys)), vak(max(xs), max(ys))
+        raak = [(i, j) for i in range(a, c + 1) for j in range(b, d + 1) if (i, j) in s.vak] if (c - a + 1) * (d - b + 1) <= 5000 else []
+        if raak:
+            s.vorm.append(shapely.to_wkb(shapely.Polygon(buiten, [r for r in binnen if len(r) > 3])))
+            for v in raak:
+                s.vak[v].append(len(s.vorm) - 1)
+
+    def raakt(s, punten):
+        """Welke punten in een vlak liggen."""
+        uit = np.zeros(len(punten), bool)
+        if not len(punten):
+            return uit
+        nrs = sorted({n for v in {vak(x, y) for x, y in punten} for n in s.vak.get(v, ())})
+        if nrs:
+            vormen = shapely.from_wkb([s.vorm[n] for n in nrs])
+            mis = ~shapely.is_valid(vormen)
+            vormen[mis] = shapely.make_valid(vormen[mis])
+            uit[np.unique(shapely.STRtree(shapely.points(punten)).query(vormen, predicate="intersects")[1])] = True
+        return uit
+
+
 NATUUR = {("natural", k) for k in ("wood", "scrub", "heath", "grassland", "wetland", "dune", "beach", "sand", "fell", "bare_rock", "scree", "tundra", "moor", "shingle")} | {
     ("landuse", "forest"), ("landuse", "recreation_ground"), ("leisure", "nature_reserve"), ("leisure", "park")}
 
@@ -457,9 +488,8 @@ def main(land, routepad, vlakpad, uitmap, wegpad=None):
         nummer.update(vn)
         zeg(len(vr), "trajecten van Toerisme Vlaanderen in", len(vl), "vakken")
     per = {v: r for v, r in per.items() if r}
-    natuur, druk = Raster(per, 20), Raster(vl, 10)
+    natuur, druk = Vlakken(per), Raster(vl, 10)
     zeg(lees_vlakken(vlakpad, natuur), "vlakken natuur")
-    natuur.klaar()
     # Waar het Vlaamse hoogtemodel kan gelden, ook als de routes er uit OpenStreetMap komen.
     grondig = {v for v in per if land == "belgium" and (v[1] + 1) * BY - 90 > 50.68} | vl
     onder, boven, brug = Raster(vl, 10), Raster(vl, 10), Raster(grondig, 10)
@@ -506,16 +536,19 @@ def main(land, routepad, vlakpad, uitmap, wegpad=None):
                 knopen.append([round(x, 5), round(y, 5), nummer.get(k, 0)])
             return volg[k]
 
-        vormen = []
-        for a, b, p, z, d, r in rij:
+        vormen, proeven = [], []
+        for _, _, p, *_ in rij:
+            g = LineString([(x * mx(p[0][1]), y * MY) for x, y in p])
+            proeven.append([(q.x / mx(p[0][1]), q.y / MY) for q in (g.interpolate(m) for m in range(5, max(6, int(lengte(p))), 15))])
+        in_natuur = np.split(natuur.raakt([q for r in proeven for q in r]), np.cumsum([len(r) for r in proeven])[:-1])
+        for (a, b, p, z, d, r), proef, groen in zip(rij, proeven, in_natuur):
             l = lengte(p)
             g = LineString([(x * mx(p[0][1]), y * MY) for x, y in p])
             if v not in vl:
                 g2 = g.simplify(2)
                 p = [(x / mx(p[0][1]), y / MY) for x, y in g2.coords]
             vormen.append(g)
-            proef = [(q.x / mx(p[0][1]), q.y / MY) for q in (g.interpolate(m) for m in range(5, max(6, int(l)), 15))]
-            groen = round(100 * sum(natuur(*q) for q in proef) / len(proef))
+            groen = round(100 * float(groen.mean()))
             if z is None:
                 hz = [onder(*q) and not boven(*q) for q in proef if onder(*q) or boven(*q)]
                 z = 100 * sum(hz) / len(hz) if hz else 0
@@ -566,6 +599,9 @@ def main(land, routepad, vlakpad, uitmap, wegpad=None):
         totaal += os.path.getsize(pad)
         if n % 25 == 0:
             zeg(f"vak {n + 1} van {len(per)}, {totaal / 1e6:.1f} MB")
+    for f in os.listdir(uitmap):  # vakken van een vorige keer waar nu geen routes meer zijn
+        if re.fullmatch(r"\d+_\d+\.json", f) and tuple(map(int, f[:-5].split("_"))) not in per:
+            os.remove(os.path.join(uitmap, f))
     with open(os.path.join(uitmap, f"land-{land.replace('/', '_')}.json"), "w", encoding="utf-8") as fh:
         json.dump({"land": land, "datum": time.strftime("%Y-%m-%d"), "vakken": sorted(f"{a}_{b}" for a, b in per), "km": round(sum(lengte(e[2]) for r in per.values() for e in r) / 1000)}, fh)
     zeg(len(per), "vakken,", f"{totaal / 1e6:.1f} MB,", nieuw, "hoogteprofielen opgehaald")

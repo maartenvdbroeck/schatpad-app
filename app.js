@@ -482,11 +482,11 @@ function hoogtelijn(w) {
 /** Het verloop van je wandeling in één strook, met een schuif die het punt op de kaart aanwijst. */
 function verloop(w) {
   const route = S.maakRoute(net, w), lengte = Math.round(route.lengte);
-  const strook = el('div', { className: 'strook', ariaHidden: 'true' }, ...w.trajecten.map((t, i) => {
-    const deel = el('i', { className: bodem(net.trajecten[t]).replace(' ', '-') || 'onbekend' });
-    deel.style.flexGrow = route.knopen[i + 1].langs - route.knopen[i].langs;
-    return deel;
-  }));
+  const strook = el('div', { className: 'strook', ariaHidden: 'true' }, ...w.trajecten.reduce((rij, t, i) => { // stukken na elkaar met dezelfde ondergrond worden één stuk
+    const soort = bodem(net.trajecten[t]).replace(' ', '-') || 'onbekend', meter = route.knopen[i + 1].langs - route.knopen[i].langs;
+    if (rij.at(-1)?.soort === soort) rij.at(-1).meter += meter; else rij.push({ soort, meter });
+    return rij;
+  }, []).map(({ soort, meter }) => { const deel = el('i', { className: soort }); deel.style.flexGrow = meter; return deel; }));
   for (const { langs } of S.cachesLangs(route.lijn, w.caches.map((i) => staat.caches[i]), Infinity)) {
     const ruit = el('b');
     ruit.style.left = `${100 * langs / route.lengte}%`;
@@ -831,8 +831,8 @@ function toonLijst() {
     const open = i === gekozen && !beleef;
     const knop = el('button', { type: 'button', className: 'wandeling' },
       el('strong', { textContent: `${km(w.lengte)} km` }),
-      el('small', { textContent: `Ongeveer ${duur(zwaarte(w.lengte, hoogte?.stijgt))}${w.caches.length ? ' plus zoektijd' : ''}, ${hoogte ? `${klim(hoogte.stijgt)}, ` : ''}${w.natuur}% natuur, ${w.onverhard}% onverhard` }));
-    if (w.naarStart > 0) knop.append(el('small', { textContent: `Begint op ${w.naarStart} m van ${net.knopen[staat.van].nr ? knoopNaam(staat.van) : 'je start'} (in vogelvlucht)` }));
+      el('small', { textContent: `Ongeveer ${duur(zwaarte(w.lengte, hoogte?.stijgt))}${w.caches.length ? ' plus zoektijd' : ''}${open && w.trajecten.some((t) => net.trajecten[t].hoogte === null && net.trajecten[t].straat) ? ', zonder klimmen gerekend' : ''}, ${hoogte ? `${klim(hoogte.stijgt)}, ` : ''}${w.natuur}% natuur, ${w.onverhard}% onverhard` }));
+    if (w.naarStart >= 50) knop.append(el('small', { textContent: `Begint op ${w.naarStart} m van ${net.knopen[staat.van].nr ? knoopNaam(staat.van) : 'je start'} (in vogelvlucht)` }));
     if (w.aanloop !== undefined) knop.append(el('small', { className: 'aanloop', textContent: `Eerst ${ver(w.aanloop)} te voet, ongeveer ${minuten(w.aanloop)}, tot ${knoopNaam(w.knopen[0])}${w.aanloop < 100 ? '' : staat.soort === 'ab' ? `. Samen ${km(w.lengte + w.aanloop)} km` : `. Samen ${km(w.lengte + 2 * w.aanloop)} km, heen en terug`}` }));
     const { uitzicht, druk } = S.karakter(net, w), langs = samen([uitzicht > 0 && `langs ${tel(uitzicht, 'uitzichtpunt', 'uitzichtpunten')}`, druk >= 10 && `${druk}% langs een drukke weg`, S.vooralHeenWeer(net, w) && 'loopt vooral heen en weer']);
     if (langs) knop.append(el('small', { textContent: hoofd(langs) }));
