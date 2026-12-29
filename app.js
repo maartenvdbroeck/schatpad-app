@@ -1830,10 +1830,10 @@ async function metLocatie(knop, melding, doe) {
 /** Zoekbox boven op de kaart: springt naar een plaats, daarna zoek je er wandelingen. */
 function zoekBalk() {
   const veld = el('input', { type: 'search', id: 'plaats', placeholder: 'Zoek een plaats', autocomplete: 'off', spellcheck: false, enterKeyHint: 'search', ariaLabel: 'Zoek een plaats op de kaart' });
-  const lijstje = el('ul', { id: 'plaatslijst', hidden: true }), vorm = el('form', { id: 'zoekbalk', role: 'search' }, veld, lijstje), lijsten = new Map();
+  const lijstje = el('ul', { id: 'plaatslijst', hidden: true }), stand = el('p', { className: 'weg', role: 'status' }), vorm = el('form', { id: 'zoekbalk', role: 'search' }, veld, lijstje, stand), lijsten = new Map();
   let nr = 0;
-  const sluit = () => { nr++; lijstje.hidden = true; lijstje.replaceChildren(); };
-  const zeg = (t) => { lijstje.replaceChildren(el('li', { className: 'zacht', role: 'status', textContent: t })); lijstje.hidden = false; };
+  const sluit = () => { nr++; stand.textContent = ''; lijstje.hidden = true; lijstje.replaceChildren(); };
+  const zeg = (t) => { lijstje.replaceChildren(el('li', { className: 'zacht', textContent: t })); stand.textContent = t; lijstje.hidden = false; };
   const land = (code) => { try { return code === 'BE' ? '' : new Intl.DisplayNames(['nl'], { type: 'region' }).of(code); } catch { return code; } };
   const ga = (punt, zoom, naam) => {
     sluit();
@@ -1844,7 +1844,7 @@ function zoekBalk() {
   };
   const zoekt = async () => {
     const mijn = ++nr, tekst = veld.value.trim(), plek = S.leesPlek(tekst);
-    if (plek) { lijstje.replaceChildren(el('li', {}, knopje('Ga naar deze coördinaten', '', () => ga(plek, 15, tekst)))); lijstje.hidden = false; return; }
+    if (plek) { lijstje.replaceChildren(el('li', {}, knopje('Ga naar deze coördinaten', '', () => ga(plek, 15, tekst)))); lijstje.hidden = false; stand.textContent = 'Coördinaten herkend'; return; }
     const naam = lijstVoor(tekst);
     if (!naam) { sluit(); return; }
     if (!lijsten.has(naam)) lijsten.set(naam, haal(`gebieden/namen/${naam}_.json`).catch((e) => { if (/: 404$/.test(e.message)) return []; lijsten.delete(naam); throw e; }));
@@ -1853,9 +1853,10 @@ function zoekBalk() {
     if (mijn !== nr) return;
     const m = kaart.getCenter(), gevonden = rangschik(rij, tekst, [m.lng, m.lat]);
     if (!gevonden.length) { if (genoeg(tekst)) zeg('Geen plaats gevonden. Straten kent Schatpad niet.'); else sluit(); return; }
-    lijstje.replaceChildren(...gevonden.map((p) => el('li', {}, knopje(p.naam, samenMet([p.waar, land(p.land)]), () => ga(p.punt, p.gewicht >= 50 ? 13 : 14, p.naam)))));
+    lijstje.replaceChildren(...gevonden.map((p) => el('li', {}, knopje(p.naam, samenMet([p.waar, land(p.land)]), () => ga(p.punt, p.zoom, p.naam)))));
     lijstje.scrollTop = 0;
     lijstje.hidden = false;
+    stand.textContent = tel(gevonden.length, 'plaats gevonden', 'plaatsen gevonden');
   };
   const samenMet = (rij) => rij.filter(Boolean).join(', ');
   const knopje = (naam, waar, doe) => { const k = el('button', { type: 'button' }, el('b', { textContent: naam }), ...(waar ? [el('small', { textContent: waar })] : [])); k.addEventListener('click', doe); return k; };
@@ -1874,7 +1875,7 @@ function zoekBalk() {
   L.DomEvent.disableClickPropagation(vorm);
   L.DomEvent.disableScrollPropagation(vorm);
   vorm.addEventListener('dblclick', (e) => e.stopPropagation());
-  $('kaart').append(vorm);
+  $('kaart').prepend(vorm); // vooraan, zodat je er met Tab meteen bent
 }
 
 /** Knop op de kaart die het venster met je geocaches opent; altijd in beeld. */

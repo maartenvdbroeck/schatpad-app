@@ -25,3 +25,8 @@ test('zonder accenten, met afkorting en met de gemeente erbij', () => {
   assert.equal(rangschik(RIJ, 'foret', [3.7, 50.6])[0].waar, 'Ath, Hainaut');
   assert.deepEqual(namen('zzz'), []);
 });
+
+test('vangt één tikfout op als er niets anders is', () => {
+  for (const t of ['koksijdde', 'koksjide', 'koksyde', 'koksijd']) assert.equal(namen(t)[0], 'Koksijde', t);
+  assert.deepEqual(namen('kokxxde'), []);
+});
