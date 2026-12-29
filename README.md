@@ -39,5 +39,5 @@ python scripts/haal_data.py
 - Code: [MIT](LICENSE).
 - Wandelnetwerk (`data/netwerk.json`): [Toerisme Vlaanderen](https://metadata.vlaanderen.be/srv/api/records/621a818c-273b-4d33-86fa-0fc9d549b786), "Open data, geen gebruiksbeperkingen".
 - Kaart (`data/kaart.json`), straten en paden (`data/straten.json`) en de percentages natuur en onverhard: © [OpenStreetMap-bijdragers](https://www.openstreetmap.org/copyright) via [Overture Maps Foundation](https://overturemaps.org). Deze databestanden vallen onder de [ODbL](https://opendatacommons.org/licenses/odbl/1-0/).
-- Hoogte (`data/hoogtes.json`, en de hoogte van kruispunten in `data/straten.json`): bewerkt uit het [Digitaal Hoogtemodel Vlaanderen II](https://metadata.vlaanderen.be/srv/api/records/9c9ada2a-0f82-4bbf-a4d4-3ffe10bfc6f7), agentschap Digitaal Vlaanderen.
+- Hoogte (`data/hoogtes.json`, en de hoogte van kruispunten in `data/straten.json`): bewerkt uit het [Digitaal Hoogtemodel Vlaanderen II, DTM, raster, 1 m](https://metadata.vlaanderen.be/srv/api/records/f52b1a13-86bc-4b64-8256-88cc0d1a8735), gemeten van 2013 tot 2015. Bron: Digitaal Vlaanderen. [Modellicentie voor gratis hergebruik v1.0](https://data.vlaanderen.be/id/licentie/modellicentie-gratis-hergebruik/v1.0).
 - [Leaflet](https://leafletjs.com) (BSD-2-Clause) en het lettertype Overpass (SIL OFL), zie `vendor/`.
