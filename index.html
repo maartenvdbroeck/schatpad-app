@@ -18,29 +18,37 @@
   </header>
 
   <form id="keuze" aria-label="Wandeling kiezen">
-    <fieldset class="knoppen">
-      <legend class="weg">Soort wandeling</legend>
-      <label><input type="radio" name="soort" value="rondje" id="soort-rondje" checked><span>Rondje</span></label>
-      <label><input type="radio" name="soort" value="ab" id="soort-ab"><span>Van A naar B</span></label>
-    </fieldset>
-
-    <div class="punten">
-      <label for="van" id="van-label">Start bij</label>
-      <select id="van"></select>
-      <button type="button" id="hier" hidden>Start waar ik ben</button>
-      <div id="naar-rij" hidden>
-        <label for="naar">Aankomst bij</label>
-        <select id="naar"></select>
+    <details id="keuzevak">
+      <summary><span id="keuzetekst"></span><b>Wijzig</b></summary>
+      <div class="keuzes">
+        <fieldset class="knoppen">
+          <legend class="weg">Soort wandeling</legend>
+          <label><input type="radio" name="soort" value="rondje" id="soort-rondje" checked><span>Rondje</span></label>
+          <label><input type="radio" name="soort" value="ab" id="soort-ab"><span>Van A naar B</span></label>
+        </fieldset>
+        <div class="punten">
+          <label for="van" id="van-label">Start bij</label>
+          <select id="van"></select>
+          <div id="naar-rij" hidden>
+            <label for="naar">Aankomst bij</label>
+            <select id="naar"></select>
+          </div>
+          <p class="tip" id="haltetip"></p>
+        </div>
+        <fieldset class="knoppen">
+          <legend>Afstand</legend>
+          <label><input type="radio" name="km" value="1-3" id="km-1"><span>1 tot 3 km</span></label>
+          <label><input type="radio" name="km" value="3-5" id="km-3"><span>3 tot 5 km</span></label>
+          <label><input type="radio" name="km" value="5-8" id="km-5"><span>5 tot 8 km</span></label>
+        </fieldset>
+        <div class="vrij">
+          <label for="kmvan">Of zelf: van</label><input type="number" id="kmvan" min="0.5" max="29.5" step="0.5" inputmode="decimal">
+          <label for="kmtot">tot</label><input type="number" id="kmtot" min="1" max="30" step="0.5" inputmode="decimal"><span>km</span>
+        </div>
       </div>
-    </div>
-    <p class="tip" id="tip"></p>
-
-    <fieldset class="knoppen">
-      <legend>Afstand</legend>
-      <label><input type="radio" name="km" value="1-3" id="km-1"><span>1 tot 3 km</span></label>
-      <label><input type="radio" name="km" value="3-5" id="km-3" checked><span>3 tot 5 km</span></label>
-      <label><input type="radio" name="km" value="5-8" id="km-5"><span>5 tot 8 km</span></label>
-    </fieldset>
+    </details>
+    <button type="button" id="hier" hidden>Start waar ik ben</button>
+    <p class="tip" id="tip" role="status"></p>
   </form>
 
   <section id="beleefvak" aria-labelledby="beleefkop" hidden>
@@ -49,7 +57,10 @@
   </section>
 
   <section aria-labelledby="lijstkop">
-    <h2 id="lijstkop" aria-live="polite">Wandelingen</h2>
+    <div class="lijstkop">
+      <h2 id="lijstkop" aria-live="polite">Wandelingen</h2>
+      <select id="volgorde" aria-label="Wat komt bovenaan?" hidden><option value="caches">Meeste caches eerst</option><option value="natuur">Meeste natuur eerst</option></select>
+    </div>
     <p class="zacht" id="nogleeg" hidden>Met de knop Caches op de kaart voeg je je geocaches toe.</p>
     <ol id="lijst"></ol>
     <button type="button" id="meer" hidden>Toon meer wandelingen</button>

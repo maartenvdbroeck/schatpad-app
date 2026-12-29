@@ -28,18 +28,18 @@ export function maakNetwerk(data) {
   return { knopen, trajecten, datum: data.datum };
 }
 
-export function dichtsteKnoop(net, punt) {
+export function dichtsteKnoop(net, punt, mag = () => true) {
   let beste = -1, d = Infinity;
   net.knopen.forEach((k, i) => {
-    if (!k.buren.length) return;
+    if (!k.buren.length || !mag(k)) return;
     const e = afstand(k.punt, punt);
     if (e < d) { d = e; beste = i; }
   });
   return { knoop: beste, meter: Math.round(d) };
 }
 
-/** Kortste afstand van elke knoop tot het doel (Dijkstra). */
-function afstandenTot(net, doel) {
+/** Kortste afstand van elke knoop tot het doel (Dijkstra). Trajecten in `zwaar` tellen anderhalf keer. */
+function afstandenTot(net, doel, zwaar = new Set()) {
   const d = new Array(net.knopen.length).fill(Infinity), via = [], klaar = new Set();
   d[doel] = 0;
   for (;;) {
@@ -48,7 +48,7 @@ function afstandenTot(net, doel) {
     if (u < 0) return { d, via };
     klaar.add(u);
     for (const { naar, traject } of net.knopen[u].buren) {
-      const n = d[u] + net.trajecten[traject].lengte;
+      const n = d[u] + net.trajecten[traject].lengte * (zwaar.has(traject) ? 1.5 : 1);
       if (n < d[naar]) { d[naar] = n; via[naar] = { knoop: u, traject }; }
     }
   }
@@ -56,13 +56,34 @@ function afstandenTot(net, doel) {
 
 const STAPPEN = 400000; // rem op het zoeken, zodat een telefoon niet vastloopt
 
-function zoekPaden(net, van, naar, min, max) {
-  const rest = afstandenTot(net, naar).d, uit = [], bezocht = new Set([van]);
+/** Husselt een rij, telkens op dezelfde manier bij hetzelfde begingetal. */
+function hussel(rij, toeval) {
+  const uit = [...rij];
+  for (let i = uit.length - 1; i > 0; i--) { const j = Math.floor(toeval() * (i + 1)); [uit[i], uit[j]] = [uit[j], uit[i]]; }
+  return uit;
+}
+function dobbel(s) { return () => { s = (s * 1103515245 + 12345) % 2147483648; return s / 2147483648; }; }
+
+/** Alle paden van min tot max meter. Zijn het er te veel, dan een gespreide greep in alle richtingen. */
+function zoekPaden(net, van, naar, min, max, budget = STAPPEN) {
+  const rest = afstandenTot(net, naar).d;
+  const alles = loopPaden(net, van, naar, min, max, rest, budget, null);
+  if (alles.klaar) return alles.uit;
+  const greep = new Map(), PROEVEN = 60;
+  for (let i = 1; i <= PROEVEN; i++) {
+    for (const w of loopPaden(net, van, naar, min, max, rest, budget / PROEVEN, dobbel(i * 7919)).uit) greep.set(w.trajecten.join(), w);
+  }
+  return [...greep.values()];
+}
+
+function loopPaden(net, van, naar, min, max, rest, budget, toeval) {
+  const uit = [], bezocht = new Set([van]);
   const knopen = [van], trajecten = [];
   let stappen = 0;
   const stap = (u, lengte) => {
-    for (const { naar: v, traject: t } of net.knopen[u].buren) {
-      if (++stappen > STAPPEN) return;
+    const { buren } = net.knopen[u];
+    for (const { naar: v, traject: t } of toeval ? hussel(buren, toeval) : buren) {
+      if (++stappen > budget) return;
       const l = lengte + net.trajecten[t].lengte;
       if (l + rest[v] > max) continue;
       if (v === naar) {
@@ -79,11 +100,13 @@ function zoekPaden(net, van, naar, min, max) {
     }
   };
   stap(van, 0);
-  return uit;
+  return { uit, klaar: stappen <= budget };
 }
 
 function verrijk(net, w) {
-  const som = (veld) => Math.round(w.trajecten.reduce((s, t) => s + net.trajecten[t][veld] * net.trajecten[t].lengte, 0) / w.lengte);
+  // Van een eigen stuk over straten kennen we natuur en onverhard niet; dat telt niet mee.
+  const bekend = w.trajecten.map((t) => net.trajecten[t]).filter((t) => t.natuur !== null), totaal = bekend.reduce((s, t) => s + t.lengte, 0);
+  const som = (veld) => (totaal ? Math.round(bekend.reduce((s, t) => s + t[veld] * t.lengte, 0) / totaal) : 0);
   w.natuur = som('natuur');
   w.onverhard = som('onverhard');
   w.sleutel = [...w.trajecten].sort((a, b) => a - b).join('-');
@@ -97,8 +120,10 @@ export function rondjes(net, start, min, max, straal = 1000) {
     .map((k, i) => ({ i, d: afstand(k.punt, net.knopen[start].punt) }))
     .filter((k) => k.d <= straal)
     .sort((a, b) => a.d - b.d);
+  // Lange rondjes zijn er heel veel; dan delen de beginpunten de rekentijd.
+  const budget = max > 12000 ? Math.max(STAPPEN / dichtbij.length, 40000) : STAPPEN;
   for (const { i, d } of dichtbij) {
-    for (const w of zoekPaden(net, i, i, min, max)) {
+    for (const w of zoekPaden(net, i, i, min, max, budget)) {
       verrijk(net, w);
       if (!uit.has(w.sleutel)) uit.set(w.sleutel, { ...w, naarStart: Math.round(d) });
     }
@@ -218,7 +243,7 @@ export function wegenVanaf(straten, net, punt) {
     }
   }
   const naar = (n) => {
-    const doel = straten.knopen[n], r = randen[doel.rand], rest = lengte(r) - doel.langs;
+    const doel = straten.knopen[n] ??= opStraat(straten, net.knopen[n].punt), r = randen[doel.rand], rest = lengte(r) - doel.langs;
     const kanten = [{ u: r.a, k: kost[r.a] + doel.langs * r.zwaar, m: meters[r.a] + doel.langs }, { u: r.b, k: kost[r.b] + rest * r.zwaar, m: meters[r.b] + rest }];
     if (doel.rand === begin.rand) { const m = Math.abs(doel.langs - begin.langs); kanten.push({ u: null, k: m * r.zwaar, m }); }
     return { doel, r, ...kanten.reduce((p, q) => (q.k < p.k ? q : p)) };
@@ -226,6 +251,7 @@ export function wegenVanaf(straten, net, punt) {
   return {
     totStraat: begin.meter,
     meter: net.knopen.map((k, n) => (k.buren.length ? Math.round(begin.meter + naar(n).m + straten.knopen[n].meter) : Infinity)),
+    afstand: (n) => Math.round(begin.meter + naar(n).m + straten.knopen[n].meter),
     lijn(n) {
       const { doel, r, u } = naar(n);
       if (u === null) return [punt, ...knip(r.lijn, begin.langs, doel.langs), net.knopen[n].punt];
@@ -270,22 +296,95 @@ export function herstel(net, w) {
       const { a, b } = net.trajecten[trajecten[i]], [p, q] = [knopen[i], knopen[i + 1]];
       if (!(a === p && b === q) && !(a === q && b === p)) return null;
     }
-    return verrijk(net, { knopen, trajecten, lengte: trajecten.reduce((s, t) => s + net.trajecten[t].lengte, 0), naarStart: 0 });
+    return verrijk(net, { ...(w.via?.length ? { via: w.via, basis: w.basis } : {}), knopen, trajecten, lengte: trajecten.reduce((s, t) => s + net.trajecten[t].lengte, 0), naarStart: 0 });
   } catch { return null; }
 }
 
+// ---------- Een wandeling zelf uitbreiden ----------
+
+/** De plek in de wandeling waar een omweg het minst kost: vanaf een knoop heen en terug, of in plaats van een stuk. */
+function bestePlek(net, w, kost, verlies) {
+  let beste = { extra: Infinity };
+  w.knopen.forEach((k, i) => {
+    const heen = kost(k);
+    if (2 * heen < beste.extra) beste = { i, vervang: false, extra: 2 * heen };
+    if (i === w.trajecten.length) return;
+    const t = w.trajecten[i], extra = heen + kost(w.knopen[i + 1]) - net.trajecten[t].lengte;
+    if (extra + verlies(t) < beste.extra) beste = { i, vervang: true, extra: extra + verlies(t) };
+  });
+  return beste.extra < Infinity ? beste : null;
+}
+
+const voegIn = (w, { i, vervang }, knopen, trajecten) => ({
+  ...w,
+  knopen: [...w.knopen.slice(0, i + 1), ...knopen, ...w.knopen.slice(vervang ? i + 2 : i + 1)],
+  trajecten: [...w.trajecten.slice(0, i), ...trajecten, ...w.trajecten.slice(vervang ? i + 1 : i)],
+});
+
+/** Via een ander knooppunt, over het wandelnetwerk en liefst zonder dubbele stukken. */
+function viaKnoop(net, w, { knoop: doel, op }, verlies) {
+  if (w.knopen.includes(doel)) return w;
+  const zwaar = new Set(w.trajecten), heen = afstandenTot(net, doel, zwaar);
+  const plek = op || bestePlek(net, w, (k) => heen.d[k], verlies);
+  if (!plek) return null;
+  const loop = ({ via }, van) => { const uit = { knopen: [], trajecten: [] }; for (let u = van; u !== doel; u = via[u].knoop) { uit.trajecten.push(via[u].traject); uit.knopen.push(via[u].knoop); } return uit; };
+  const van = w.knopen[plek.i], einde = w.knopen[plek.vervang ? plek.i + 1 : plek.i], a = loop(heen, van);
+  for (const t of a.trajecten) zwaar.add(t);
+  const b = loop(afstandenTot(net, doel, zwaar), einde);
+  return voegIn({ ...w, op: plek }, plek, [...a.knopen, ...[einde, ...b.knopen].slice(0, -1).reverse()], [...a.trajecten, ...b.trajecten.reverse()]);
+}
+
+/** Via een plek buiten het netwerk, zoals een cache, over straten en paden. */
+function viaPunt(net, straten, w, { code, punt, op }, verlies) {
+  const wegen = wegenVanaf(straten, net, punt);
+  if (wegen.totStraat > 300) return null;
+  const plek = op || bestePlek(net, w, (k) => wegen.afstand(k), verlies);
+  if (!plek) return null;
+  // De cache wordt een eigen knoop zonder buren: het zoeken naar wandelingen ziet die niet.
+  const nieuw = net.knopen.push({ punt, nr: null, buren: [], eigen: code }) - 1;
+  const stuk = (n) => net.trajecten.push({ a: nieuw, b: n, lengte: wegen.afstand(n), natuur: null, onverhard: null, lijn: wegen.lijn(n) }) - 1;
+  const van = w.knopen[plek.i], einde = w.knopen[plek.vervang ? plek.i + 1 : plek.i], heen = stuk(van);
+  net.bij = new WeakMap(); // de afstand van caches tot de trajecten opnieuw bekijken
+  return voegIn({ ...w, op: plek }, plek, [nieuw, einde], [heen, einde === van ? heen : stuk(einde)]);
+}
+
+/**
+ * Bouwt een wandeling op uit een voorstel (`basis`) en de knopen en plekken die je zelf toevoegde. Null als dat niet lukt.
+ * Elke toevoeging onthoudt haar plek (`op`), zodat de wandeling later precies gelijk terugkomt.
+ */
+export function metVia(net, straten, basis, via, verlies = () => 0) {
+  let w = herstel(net, { knopen: basis.knopen, trajecten: basis.trajecten });
+  if (!w || !via.length) return w;
+  try {
+    via = via.map((v) => {
+      if (v.op && !(v.op.i + (v.op.vervang ? 1 : 0) < w.knopen.length)) v = { ...v, op: undefined };
+      w = v.code !== undefined ? viaPunt(net, straten, w, v, verlies) : net.knopen[v.knoop]?.buren.length ? viaKnoop(net, w, v, verlies) : null;
+      return { ...v, op: { i: w.op?.i ?? 0, vervang: !!w.op?.vervang } };
+    });
+  } catch { return null; }
+  return herstel(net, { ...w, via, basis: { knopen: basis.knopen, trajecten: basis.trajecten } });
+}
+
+/** Per traject de caches binnen `marge` meter. */
+export function perStuk(net, caches, marge) {
+  const uit = net.trajecten.map(() => []);
+  caches.forEach((c, i) => trajectenBij(net, c.punt).forEach(([j, meter]) => { if (meter <= marge) uit[j].push(i); }));
+  return uit;
+}
+
 /** Telt per wandeling de caches binnen `marge` meter; zet de beste en onderling verschillende vooraan. Met een aanloop gaat wat dichtbij is voor. */
-export function rangschik(net, wandelingen, caches, marge, telt = isDoosje) {
-  const perTraject = net.trajecten.map(() => []);
-  caches.forEach((c, i) => trajectenBij(net, c.punt).forEach(([j, meter]) => { if (meter <= marge) perTraject[j].push(i); }));
+export function rangschik(net, wandelingen, caches, marge, telt = isDoosje, volgorde = 'caches') {
+  const perTraject = perStuk(net, caches, marge);
   const rij = wandelingen.map((w) => {
     const langs = [...new Set(w.trajecten.flatMap((t) => perTraject[t]))];
     return { ...w, caches: langs.filter((i) => telt(caches[i])), extra: langs.filter((i) => !telt(caches[i])) };
   });
   const kortst = Math.min(...rij.map((w) => w.aanloop ?? 0)), ver = (w) => Math.floor(((w.aanloop ?? 0) - kortst) / 250);
-  rij.sort((p, q) => ver(p) - ver(q) || q.caches.length - p.caches.length || q.extra.length - p.extra.length || (q.natuur + q.onverhard) - (p.natuur + p.onverhard) || p.lengte - q.lengte);
+  const mooi = (w) => Math.round((w.natuur + w.onverhard) / 20); // kleine verschillen tellen niet, dan gaan caches voor
+  rij.sort((p, q) => ver(p) - ver(q) || (volgorde === 'natuur' && mooi(q) - mooi(p)) || q.caches.length - p.caches.length || q.extra.length - p.extra.length || (q.natuur + q.onverhard) - (p.natuur + p.onverhard) || p.lengte - q.lengte);
   const gekozen = [], rest = [];
   for (const w of rij) {
+    if (gekozen.length >= 60) { rest.push(w); continue; } // genoeg verschillende vooraan
     const eigen = new Set(w.trajecten);
     const dubbel = gekozen.some((g) => {
       const samen = g.trajecten.reduce((s, t) => s + (eigen.has(t) ? net.trajecten[t].lengte : 0), 0);

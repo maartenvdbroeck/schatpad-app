@@ -184,3 +184,31 @@ test('een rondje begint bij de knoop die het dichtst bij je is', () => {
   assert.equal(r.aanloop, 100);
   assert.deepEqual(S.metAanloop({ meter: [900, 500, 100] }, { knopen: [0, 1, 2], trajecten: [0, 1] }).knopen, [0, 1, 2]);
 });
+
+test('een knooppunt toevoegen houdt de wandeling aaneengesloten, en is precies te herhalen', () => {
+  const basis = S.rangschik(net, S.rondjes(net, start, 3000, 5000), [], 50)[0];
+  const doel = net.knopen.findIndex((k, i) => k.nr && k.buren.length && !basis.knopen.includes(i) && S.afstand(k.punt, net.knopen[start].punt) < 1500);
+  const w = S.metVia(net, null, basis, [{ knoop: doel }]);
+  assert.ok(w.knopen.includes(doel));
+  assert.equal(w.knopen[0], w.knopen.at(-1));
+  assert.equal(w.lengte, w.trajecten.reduce((s, t) => s + net.trajecten[t].lengte, 0));
+  assert.deepEqual(S.metVia(net, null, w.basis, w.via, () => 900).trajecten, w.trajecten);
+});
+
+test('een cache toevoegen brengt de wandeling tot bij de cache', () => {
+  const eigen = S.maakNetwerk(JSON.parse(readFileSync(new URL('../data/netwerk.json', import.meta.url))));
+  const straten = S.maakStraten(JSON.parse(readFileSync(new URL('../data/straten.json', import.meta.url))));
+  const basis = S.rangschik(eigen, S.rondjes(eigen, start, 3000, 5000), [], 50)[0];
+  const punt = [2.6402, 51.1181], w = S.metVia(eigen, straten, basis, [{ code: 'X', punt }]);
+  const l = S.lijnVan(eigen, w);
+  assert.ok(l.some((p) => S.afstand(p, punt) < 1));
+  assert.ok(l.slice(1).every((p, i) => S.afstand(l[i], p) < 400));
+  assert.equal(S.rangschik(eigen, [w], [{ punt }], 50)[0].caches.length, 1);
+  assert.equal(S.metVia(eigen, straten, w.basis, []).lengte, basis.lengte);
+  assert.equal(S.rondjes(eigen, start, 3000, 5000).length, S.rondjes(net, start, 3000, 5000).length); // zoeken ziet de cache niet
+});
+
+test('meeste natuur eerst', () => {
+  const r = S.rangschik(net, S.rondjes(net, start, 3000, 5000), [], 50, undefined, 'natuur');
+  assert.ok(r[0].natuur + r[0].onverhard >= Math.max(...r.map((w) => w.natuur + w.onverhard)) - 20);
+});
