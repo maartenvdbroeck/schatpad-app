@@ -18,13 +18,16 @@ const OPSLAG = 'schatpad-1';
 const lees = (naam, plek = localStorage) => { try { return JSON.parse(plek.getItem(naam)); } catch { return null; } };
 const schrijf = (naam, wat, plek = localStorage) => { try { plek.setItem(naam, JSON.stringify(wat)); return true; } catch { return false; } };
 const CACHES = `${OPSLAG}-caches`, WAAR = `${OPSLAG}-plek`; // staat er 'databank' in WAAR, dan staan de caches daar en niet meer in localStorage
-let databank = true, leesfout = false;
+let databank = true, leesfout = false, kwijt = false;
+const STEMPEL = `${OPSLAG}-stempel`; // verandert telkens als de caches bewaard worden, zodat een ander tabblad ze opnieuw leest
+let stempel = lees(STEMPEL), geschreven = Promise.resolve(true);
+const zetStempel = () => { stempel = `${Date.now()}-${Math.random()}`; schrijf(STEMPEL, stempel); };
 async function bewaard() {
   const s = lees(OPSLAG) || {};
   s.caches = lees(CACHES) || s.caches || [];
   if (lees(WAAR) !== 'databank') return s;
   try {
-    const { rij, nakijken, verborgen } = await haalOp('caches').catch(() => haalOp('caches')) || { rij: [], nakijken: {}, verborgen: {} };
+    const { rij, nakijken, verborgen } = await haalOp('caches').catch(() => haalOp('caches')) || (kwijt = true, { rij: [], nakijken: {}, verborgen: {} });
     Object.assign(s, { caches: rij, nakijken, verborgen });
   } catch (e) {
     noteer(`FOUT bij lezen van de caches: ${e.message}`);
@@ -46,29 +49,56 @@ function bewaar() {
   if (cachesBewaard === caches && zijBewaard === zij) return goed;
   if (databank) {
     cachesBewaard = caches; zijBewaard = zij;
-    zetWeg('caches', { rij: [...caches, ...apart], nakijken, verborgen }).then(() => {
-      if (inDatabank || lees(WAAR) === 'databank') return;
-      if (schrijf(WAAR, 'databank')) { localStorage.removeItem(CACHES); schrijf(OPSLAG, rest); }
+    geschreven = zetWeg('caches', { rij: [...caches, ...apart], nakijken, verborgen }).then(() => {
+      zetStempel();
+      if (!inDatabank && lees(WAAR) !== 'databank' && schrijf(WAAR, 'databank')) { localStorage.removeItem(CACHES); schrijf(OPSLAG, rest); }
+      return true;
     }, (e) => {
       noteer(`Databank werkt niet: ${e.message}`);
       databank = false; cachesBewaard = null;
-      if (!bewaar()) toonCaches(TEWEINIG());
+      const gelukt = bewaar();
+      if (!gelukt) toonCaches(TEWEINIG());
+      return gelukt;
     });
     return goed;
   }
   zijBewaard = zij;
-  if (schrijf(CACHES, [...caches, ...apart])) { localStorage.removeItem(WAAR); cachesBewaard = caches; uitlegBewaard = rest.overgeslagen; return goed; }
+  if (schrijf(CACHES, [...caches, ...apart])) { localStorage.removeItem(WAAR); zetStempel(); cachesBewaard = caches; uitlegBewaard = rest.overgeslagen; return goed; }
   // Te weinig plaats: de uitleg van gewone caches kan het best gemist worden. Lukt ook dat niet, dan blijven je vorige caches bewaard.
   const kaal = (c) => (c.soort === 'doosje' ? { ...c, uitleg: undefined, teGroot: true } : c);
   staat.caches = caches.map(kaal);
   staat.apart = apart.map(kaal);
   cachesBewaard = staat.caches;
-  if (schrijf(CACHES, [...staat.caches, ...staat.apart])) { localStorage.removeItem(WAAR); uitlegBewaard = rest.overgeslagen; return goed; }
+  if (schrijf(CACHES, [...staat.caches, ...staat.apart])) { localStorage.removeItem(WAAR); zetStempel(); uitlegBewaard = rest.overgeslagen; return goed; }
   cachesBewaard = null;
   schrijf(OPSLAG, { ...rest, nakijken, verborgen, overgeslagen: uitlegBewaard });
   return false;
 }
 const TEWEINIG = () => leesfout ? 'Je browser kan je bewaarde caches nu niet lezen. Sluit Schatpad en open het opnieuw. Tot dan bewaart de app geen nieuwe caches.' : `De caches staan op de kaart, maar je browser heeft te weinig plaats om ze te bewaren. ${lees(CACHES)?.length ? 'Na herladen zie je je vorige caches weer.' : 'Na herladen zijn ze weg.'}`;
+/** Staat Schatpad ook in een ander tabblad open, dan neemt dit over wat daar veranderde. Zo overschrijven ze elkaar niet. */
+let leestOpnieuw = false;
+async function leesOpnieuw() {
+  if (leesfout || leestOpnieuw) return;
+  leestOpnieuw = true;
+  try {
+    const s = lees(OPSLAG);
+    let anders = false;
+    if (s) for (const n of ['log', 'oplossingen', 'wandelingen', 'geweigerd']) if (s[n] && JSON.stringify(s[n]) !== JSON.stringify(staat[n])) { staat[n] = s[n]; anders = true; }
+    const nieuw = lees(STEMPEL);
+    if (nieuw !== stempel) {
+      const d = lees(WAAR) === 'databank' ? await haalOp('caches') : { rij: lees(CACHES) || [], nakijken: s?.nakijken || {}, verborgen: s?.verborgen || {} };
+      if (d) {
+        const had = new Map([...staat.caches, ...staat.apart, ...Object.values(staat.nakijken), ...Object.values(staat.verborgen)].map((c) => [c.code, c]));
+        const zelfde = (c) => { const o = had.get(c.code); if (!o) return c; for (const k of Object.keys(o)) if (!(k in c)) delete o[k]; return Object.assign(o, c); }; // een open venster blijft naar dezelfde cache wijzen
+        const rij = (o) => Object.fromEntries(Object.entries(o).map(([code, c]) => [code, zelfde(c)]));
+        Object.assign(staat, { caches: d.rij.map(zelfde), apart: [], nakijken: rij(d.nakijken), verborgen: rij(d.verborgen) });
+        filter();
+        cachesBewaard = staat.caches; zijBewaard = zijlijst(); stempel = nieuw; anders = true;
+      }
+    }
+    if (anders) { noteer('Bijgewerkt uit een ander tabblad'); naVerbergen(); }
+  } catch (e) { noteer(`Ander tabblad niet te lezen: ${e.message}`); } finally { leestOpnieuw = false; }
+}
 const KEUZE = 'schatpad-wandeling';
 const start0 = { van: null, naar: null, op: 0 }; // zoals je de app de vorige keer achterliet
 const staat = { soort: 'rondje', km: '3-5', van: null, naar: null, marge: 100, volgorde: 'caches', log: {}, oplossingen: {}, verborgen: {}, nakijken: {}, geweigerd: {}, wandelingen: [], filter: {}, ...await bewaard(), apart: [] };
@@ -1548,6 +1578,7 @@ const wachtEven = () => new Promise((r) => { setTimeout(r, 30); });
 async function werkBij({ alles = false, vanzelf = false } = {}) {
   const k = lees(KOPPELING);
   if (!k?.repo || haaltOp || onderweg) return '';
+  if (leesfout) { toost(TEWEINIG(), 12000); return ''; } // wat je nu ophaalt, kan niet bewaard worden
   haaltOp = true;
   toonKoppeling();
   const zet = (nieuw) => { const nu = lees(KOPPELING); if (nu?.repo === k.repo && nu.sleutel === k.sleutel) schrijf(KOPPELING, { ...nu, ...nieuw }); }; // intussen ontkoppeld? Dan niets
@@ -1562,22 +1593,23 @@ async function werkBij({ alles = false, vanzelf = false } = {}) {
       const gehad = { ...(alles ? {} : k.bestanden) }, vers = {}, w = huidige();
       const stap = (f) => bestanden.find((g) => g !== f && g.name.toLowerCase() === f.name.toLowerCase().replace(/\.gpx$/, '-wpts.gpx')), samen = new Set(bestanden.map(stap));
       for (const f of bestanden) {
-        if (samen.has(f)) { gehad[f.name] = { sha: nieuw.find((b) => b.naam === f.name).sha, codes: [] }; continue; }
+        if (samen.has(f)) { gehad[f.name] = { sha: nieuw.find((b) => b.naam === f.name).sha, codes: [], op }; continue; }
         toost('Je caches worden gelezen…', 0);
         await wachtEven();
         let codes;
         try { codes = await verwerk(f, `"${f.name}"`, stap(f), true); } catch (e) { noteer(`FOUT bij lezen uit de repo: ${e.message}`); }
         if (codes) { vers[f.name] = codes; gedaan++; } else mis.push(f.name);
       }
-      const verdwenen = K.verdwenen(k.bestanden || {}, vers);
+      const verdwenen = K.verdwenen(k.bestanden || {}, vers, weg);
       if (verdwenen.size) {
         const blijft = (c) => !verdwenen.has(c.code) || c.zelf;
         staat.caches = staat.caches.filter(blijft); staat.apart = staat.apart.filter(blijft);
         for (const code of verdwenen) delete staat.nakijken[code];
       }
       for (const n of weg) delete gehad[n];
-      for (const [n, codes] of Object.entries(vers)) gehad[n] = { sha: nieuw.find((b) => b.naam === n).sha, codes };
+      for (const [n, codes] of Object.entries(vers)) gehad[n] = { sha: nieuw.find((b) => b.naam === n).sha, codes, op };
       zoek({ inBeeld: false, vorige: w?.via ? w : null });
+      if (!await geschreven) throw Object.assign(new Error(TEWEINIG()), { soort: 'plaats' }); // pas als opgehaald noteren als het bewaard is
       zet({ bestanden: gehad });
       noteer(`Uit de repo: ${gedaan} bestanden, ${verdwenen.size} caches verdwenen, ${staat.caches.length} plekken`);
       if (mis.length) fout = `Deze bestanden uit je repo kon Schatpad niet lezen: ${mis.join(', ')}.`;
@@ -2148,6 +2180,16 @@ async function start() {
     } catch { /* dan zonder de weg erheen */ }
   }
   if (leesfout) toost(TEWEINIG(), 0);
+  if (kwijt) {
+    noteer('Databank is leeg');
+    const k = lees(KOPPELING);
+    if (k?.repo) schrijf(KOPPELING, { ...k, kop: '', bestanden: {}, gekeken: 0 }); // alles opnieuw ophalen
+    toost(`Je browser heeft je caches gewist.${k?.repo ? ' Schatpad haalt ze opnieuw op.' : ' Voeg je cachebestand opnieuw toe.'} Je logboek staat er nog.`, 12000);
+    localStorage.removeItem(WAAR);
+  }
+  addEventListener('storage', (e) => { if (e.key === OPSLAG || e.key === STEMPEL) leesOpnieuw(); });
+  addEventListener('pageshow', (e) => { if (e.persisted) leesOpnieuw(); });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) leesOpnieuw(); });
   if (nietOplosbaar) toost(`${nietOplosbaar === 1 ? 'Eén Mystery is' : `${nietOplosbaar} Mystery's zijn`} van de kaart gehaald: die los je niet ter plaatse op.`, 12000);
   const keuze = lees(KEUZE);
   let vorige = keuze?.code ? await vindCode(keuze.code).catch(() => null) : null;

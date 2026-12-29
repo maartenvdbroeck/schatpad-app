@@ -42,9 +42,16 @@ export async function haalBestand(k, naam) {
   try { return new File([await r.blob()], naam); } catch { throw new Fout('Het ophalen viel stil. Probeer het later opnieuw.', 'net'); }
 }
 
-/** Welke caches stonden wel in de vorige versie van deze bestanden, maar nu nergens meer? Die zijn gevonden, weg of tijdelijk uit. */
-export function verdwenen(oud, vers) {
+/** Welke caches stonden wel in de vorige versie van deze bestanden, maar nu nergens meer? Die zijn gevonden, weg of tijdelijk uit.
+ *  `weg`: bestanden die niet meer in de repo staan. Een ongewijzigd bestand telt mee zolang het recent is: een oude lijst weet niet dat een cache weg is. */
+export function verdwenen(oud, vers, weg = [], tijd = Date.now()) {
   const nu = new Set(Object.values(vers).flat()), uit = new Set();
+  oud = { ...oud };
+  for (const [naam, b] of Object.entries(oud)) if (!vers[naam] && !weg.includes(naam) && tijd - (b.op || 0) < 14 * DAG) for (const code of b.codes || []) nu.add(code);
+  for (const w of weg) { // hernoemd? Dan is het nieuwe bestand de volgende versie van het oude
+    const codes = oud[w].codes || [], nieuw = Object.keys(vers).find((n) => !oud[n] && codes.length && codes.filter((c) => vers[n].includes(c)).length >= codes.length / 2);
+    if (nieuw) oud[nieuw] = oud[w];
+  }
   for (const [naam, codes] of Object.entries(vers)) {
     const eerst = oud[naam]?.codes || [];
     if (codes.length < eerst.length / 2) continue; // eerder een half bestand dan zoveel caches tegelijk weg

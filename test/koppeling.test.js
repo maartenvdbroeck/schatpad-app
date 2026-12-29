@@ -13,6 +13,13 @@ test('wat uit een vernieuwd bestand verdween, gaat weg; wat elders staat of bij 
   assert.deepEqual([...verdwenen(oud, { a: ['1'] })], []);
   assert.deepEqual([...verdwenen(oud, { a: ['1', '2'] })], ['3', '4']);
   assert.deepEqual([...verdwenen({}, { a: ['1'] })], []);
+  // een ander bestand dat niet veranderde, telt mee zolang het recent is
+  const nu = Date.now(), twee = (op) => ({ a: { codes: ['1', '2', '3'] }, b: { codes: ['3'], op } });
+  assert.deepEqual([...verdwenen(twee(nu - DAG), { a: ['1', '2'] }, [], nu)], []);
+  assert.deepEqual([...verdwenen(twee(nu - 30 * DAG), { a: ['1', '2'] }, [], nu)], ['3']);
+  // hernoemd, of gewoon weggehaald
+  assert.deepEqual([...verdwenen({ a: { codes: ['1', '2', '3'] } }, { c: ['1', '2'] }, ['a'])], ['3']);
+  assert.deepEqual([...verdwenen({ a: { codes: ['1', '2', '3'] } }, { c: ['8'] }, ['a'])], []);
 });
 
 test('zegt het als er al lang niets nieuws kwam', () => {
