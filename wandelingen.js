@@ -1042,14 +1042,13 @@ const isBonus = (naam, kenmerken, tekst) => kenmerken.includes('bonus cache') ||
   || /waarden? nodig uit|waarde[ns] .{0,20}uit de .{0,20}caches|for the final offensive|eindoffensief/i.test(tekst);
 
 const VRAAG = /hoeveel|\btel (het|de|alle)\b|\bnoteer\b|\bneem (het|de)\b|welke?( \w+)? (nummer|getal|jaar|jaartal|letter|cijfer|datum|woord|naam|kleur)|wat is het \w*(nummer|jaartal|getal)|how many|\bcount\b|(what|which)( is the)? (number|year|date|letter|word|name|colou?r)|combien|compte[rz]|quel(le)?s? (est |sont )?(le |la |l')?(num[ée]ro|nombre|ann[ée]e|date|lettre|chiffre|mot|nom|couleur)|wie ?viele?|z[äa]hlen? |welche[srn]? (zahl|nummer|jahr|buchstabe)|in welk jaar|\b(staat|hangt) een (nummer|getal|jaartal)/i;
-const TER_PLAATSE = /ter plaatse|ter plekke|\bon[- ]site\b|on location|\bat the location\b|sur place|vor ort/i;
 // Dit maakt er een raadsel voor thuis van, waar het ook in de uitleg staat.
 const THUIS = /thuis op te lossen|woordwaarde|verjaardag|\bhoe oud\b|\binternet\b|\bwww\b.{0,60}op te zoeken|(at|from) home|before you leave|[àa] la maison|zu ?hause|google(?! ?maps)|wikipedia|street ?view|sudoku|kruiswoord|crossword|kreuzwort|mots crois|\bpuzz|\br[äa]tsel|\braadsel|[ée]nigme|ontcijfer|decipher|decode|geheime code|geheimschrift|kraak|\bcipher|verschoven/i;
 // En dit is iets wat je moet weten, als het in of naast een vraag staat: over de eigenaar, of een weetje.
 const KENNIS = /\b(eigenaar|owners?|propri[ée]taire|besitzer|legger|CO)\b(?!ö)|wie (mij|ons) kent|vriend(?!elijk)|friends|freunde|\bamis\b|ouderlijk|\bmijn (huis|vrouw|man|hond|kinder)|\bmy (house|wife|dog)|opzoeken|zoek op\b(?! (google ?maps|de kaart))|\b(was|ben|heb) ik\b|schaak|\bfilms?\b|\b(tv-?)?serie\b|geboren|\bborn\b|\bn[ée]e? (en|le)\b|trouwde|gebouwd|geopend|\bopende\b|dedicated|\bopened\b|\bbuilt\b|construit|er[öo]ffnet|eiffel|golden gate|brooklyn|empire state|liberty|libert[ée]|big ben|sixtijn|beatles|rolling stones/i;
 /**
  * Wat doe je met een onopgeloste Mystery? 'kaart': de plaatser geeft zelf aan dat je hem ter plaatse oplost, met een tussenstap
- * die iets vraagt, het kenmerk Field Puzzle of die woorden. 'nakijken': er staat een plek met letters of een som in
+ * die iets vraagt of het kenmerk Field Puzzle. 'nakijken': er staat een plek met letters of een som in
  * ("N 51° 08.(A+B)"), maar of je de antwoorden ter plaatse vindt, moet je zelf beoordelen. Anders ''.
  */
 function beoordeel({ moeilijkheid, uitleg }, stappen, kenmerken) {
@@ -1065,7 +1064,7 @@ function beoordeel({ moeilijkheid, uitleg }, stappen, kenmerken) {
     const zinnen = deel.split(/(?<=[.?!])\s+|\n+/);
     return zinnen.some((z, i) => VRAAG.test(z) && KENNIS.test(zinnen.slice(Math.max(0, i - 1), i + 2).join(' ')));
   });
-  return !weetje && (metVraag || kenmerken.includes('field puzzle') || TER_PLAATSE.test(tekst)) ? 'kaart' : 'nakijken';
+  return !weetje && (metVraag || kenmerken.includes('field puzzle')) ? 'kaart' : 'nakijken';
 }
 
 /**
@@ -1105,6 +1104,8 @@ export function leesCaches(docs, bekend = () => false) {
     if (!stappen.has(ouder)) stappen.set(ouder, []);
     stappen.get(ouder).push({ naam: tekst(w, 'desc'), punt: plek(w), uitleg: tekst(w, 'cmt'), soort: /parking/i.test(soort) ? 'parking' : /final/i.test(soort) ? 'einde' : 'stap' });
   }
+  // Een Pocket Query laat tussenstappen met een geheime plek weg, een gewone GPX noemt ze zonder coördinaten.
+  const hulp = punten.filter((w) => !alle(w, 'cache').length), onvolledig = docs.length > 1 && hulp.length > 0 && hulp.every(plek);
   const gezien = new Set();
   for (const w of punten) {
     const detail = alle(w, 'cache')[0], type = `${tekst(w, 'type')} ${tekst(detail, 'type')}`;
@@ -1143,11 +1144,12 @@ export function leesCaches(docs, bekend = () => false) {
       // Heb je de puzzel in c:geo opgelost, dan is dit punt al de echte plek.
       if (/multi|mystery/.test(c.soort) && alle(w, 'LatBeforeCorrect').length) c.opgelost = true;
       Object.assign(c, { uitleg, stappen: eigen });
+      if (onvolledig && !c.opgelost && /multi|mystery/.test(c.soort)) c.misschienMeer = true;
       const wat = c.soort === 'mystery' && !c.opgelost ? beoordeel(c, eigen, kenmerken) : '';
       if (wat === 'kaart') c.terPlaatse = true;
       if (!oplosbaar(c) && !bekend(code)) {
         if (wat) nakijken.push(c);
-        laatWeg(wat ? 'Mystery om zelf te bekijken' : 'Mystery die je niet ter plaatse oplost');
+        if (wat) wegCodes.push(code); else laatWeg('Mystery die je niet ter plaatse oplost');
         continue;
       }
     }

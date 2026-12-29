@@ -155,6 +155,7 @@ test('pocket query: zip met aparte tussenpunten zonder ouder, en Windows-tekens'
   assert.equal(r.caches[0].naam, 'Café');
   assert.equal(r.caches[0].soort, 'multi');
   assert.equal(r.caches[0].stappen[0].naam, 'Stap 1');
+  assert.ok(r.caches[0].misschienMeer); // een pocket query laat geheime tussenstappen weg
 });
 
 test('zonder cachesoort telt een cache niet mee, met een duidelijke reden', () => {
@@ -451,7 +452,7 @@ test('een Mystery komt op de kaart als de plaatser een vraag ter plaatse stelt; 
   assert.ok(mag('A.', { stap: 'Zoek op Google maps de stip. Welk nummer heeft de paal? N51 06.(A+100) E002 39.456' }));
   for (const t of ['Hoeveel treden heeft de trap? In welk jaar is de eigenaar geboren?', 'Los deze sudoku op. Hoeveel ramen telt het monument?', 'Zie Wikipedia: hoeveel treden heeft de trap?', 'Welk nummer hangt aan mijn deur? Wie mij kent, weet het.', 'How many doors does my house have?', "Quel est le nom du pont où le propriétaire s'est marié ?", 'Wie viele Türen hat das Haus? Nur Freunde wissen es. Welche Zahl steht am Schild?']) assert.ok(!mag(`${t} N51 06.(A+100) E002 39.456`), t);
   assert.ok(mag('Hoeveel treden heeft de trap? N51 06.(A+100) E002 39.456', { kenmerk: 'Field puzzle' }));
-  assert.ok(mag('Je lost dit ter plaatse op. Hoeveel treden heeft de trap? N51 06.(A+100) E002 39.456'));
+  assert.ok(kijk('Je lost dit ter plaatse op. Hoeveel treden heeft de trap? N51 06.(A+100) E002 39.456'));
   assert.ok(kijk('N51 06.(A+100) E002 39.456', { stap: 'Welk nummer had het huis van de eigenaar?' }));
   assert.ok(!kijk('Los de sudoku op. N51 06.(A+100) E002 39.456'));
   assert.ok(!kijk('Een puzzel zonder plek.'));

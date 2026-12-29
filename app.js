@@ -1274,6 +1274,7 @@ function toonCache(c) {
   if (c.soort === 'uitzicht') delen.push(el('p', { textContent: 'Hier ligt geen doosje: het is een plek om te bekijken.' }));
   const opdracht = c.soort === 'multi' || c.soort === 'mystery', kijkNa = staat.nakijken[c.code] === c;
   if (opdracht) delen.push(el('p', { textContent: c.opgelost ? 'Dit punt is de plek die jij gevonden hebt.' : c.soort === 'multi' ? 'Je begint op dit punt. Met de uitleg hieronder vind je de plek van het doosje.' : c.terPlaatse ? 'Het doosje ligt niet op dit punt. Volgens de uitleg los je dit ter plaatse op.' : kijkNa ? 'Het doosje ligt niet op dit punt. Lees de uitleg en beslis zelf of je dit ter plaatse kunt oplossen.' : 'Het doosje ligt niet op dit punt. Los eerst de opdracht hieronder op.' }));
+  if (c.misschienMeer && !c.opgelost) delen.push(el('p', { className: 'zacht', textContent: 'Dit komt uit een Pocket Query. Daarin ontbreken tussenstappen met een geheime plek, dus het kan langer zijn dan het lijkt.' }));
   const rij = el('div', { className: 'rij' });
   if (kijkNa) {
     const erop = el('button', { type: 'button', textContent: 'Toon op kaart' });
@@ -1307,7 +1308,7 @@ function toonCache(c) {
     });
     delen.push(vorm);
   }
-  if (staat.caches.includes(c)) {
+  if (kijkNa || staat.caches.includes(c)) {
     const weg = el('button', { type: 'button', textContent: 'Verberg deze cache' });
     weg.addEventListener('click', () => { v.close(); verberg(c); });
     delen.push(el('div', { className: 'rij' }, weg));
@@ -1320,6 +1321,7 @@ function toonCache(c) {
 /** Haalt een cache van de kaart, ook na een nieuw bestand. Terughalen kan bij Caches. */
 function verberg(c) {
   if (huidige()?.via?.some((v) => v.code === c.code)) haalWeg({ code: c.code });
+  if (staat.nakijken[c.code] === c) { delete staat.nakijken[c.code]; c.nakijken = true; } // terughalen zet hem weer in die lijst
   staat.verborgen[c.code] = c;
   staat.caches = staat.caches.filter((k) => k !== c);
   naVerbergen();
@@ -1329,6 +1331,7 @@ function verberg(c) {
 function toonWeer(code) {
   const c = staat.verborgen[code];
   delete staat.verborgen[code];
+  if (c.nakijken) { delete c.nakijken; staat.nakijken[code] = c; naVerbergen(); return; }
   if (!staat.caches.some((k) => k.code === code)) staat.caches = [...staat.caches, c];
   filter();
   naVerbergen();
@@ -1340,7 +1343,8 @@ function naVerbergen() {
 /** Mystery's waarvan de app niet kan zien of je ze ter plaatse oplost: je leest de uitleg en beslist zelf. */
 function toonNakijken() {
   const rij = Object.values(staat.nakijken).sort((a, b) => a.naam.localeCompare(b.naam));
-  $('nakijkvak').hidden = !rij.length;
+  $('nakijkvak').hidden = $('naarnakijken').hidden = !rij.length;
+  $('naarnakijken').textContent = `${tel(rij.length, 'Mystery', "Mystery's")} kun je zelf bekijken`;
   $('nakijkkop').textContent = `Zelf te bekijken: ${tel(rij.length, 'Mystery', "Mystery's")}`;
   $('nakijken').replaceChildren(...rij.map((c) => {
     const open = el('button', { type: 'button', className: 'tekstknop', textContent: c.naam }), knop = el('button', { type: 'button', textContent: 'Toon op kaart', ariaLabel: `${c.naam} op de kaart tonen` });
@@ -1461,20 +1465,24 @@ async function verwerk(bestand, naam) {
   }
   const { caches, nakijken, weg, wegCodes, totaal } = gelezen;
   if (!totaal) { toonCaches(`In ${naam} staan geen geocaches.`); return; }
-  for (const c of caches) { delete staat.nakijken[c.code]; if (zelfErop(c.code)) c.zelf = true; }
+  // Een Pocket Query mist geheime tussenstappen. Wat al met alle stappen op de kaart staat, blijft dan zoals het is.
+  const volledig = new Map([...staat.caches, ...staat.apart, ...Object.values(staat.nakijken)].filter((c) => !c.misschienMeer).map((c) => [c.code, c]));
+  const beter = (c) => (c.misschienMeer ? volledig.get(c.code) : null);
+  for (const c of nakijken.filter(beter)) wegCodes.splice(wegCodes.indexOf(c.code), 1);
+  for (const c of caches) { if (beter(c)) continue; delete staat.nakijken[c.code]; if (zelfErop(c.code)) c.zelf = true; }
   for (const code of wegCodes) delete staat.nakijken[code];
-  for (const c of nakijken) if (!c.gevonden && !staat.verborgen[c.code]) staat.nakijken[c.code] = metLeesbareUitleg(c);
+  for (const c of nakijken) if (!beter(c) && !c.gevonden && !staat.verborgen[c.code]) staat.nakijken[c.code] = metLeesbareUitleg(c);
   const open = caches.filter((c) => !c.gevonden), nieuw = open.filter((c) => !staat.verborgen[c.code]);
   const redenen = [
     ['al gevonden volgens je bestand', caches.length - open.length], ['door jou verborgen', open.length - nieuw.length], ...Object.entries(weg).sort((a, b) => b[1] - a[1]),
   ].filter(([, k]) => k).map(([t, k]) => `${k} ${t}`).join(', ');
   if (!nieuw.length) {
-    toonCaches(`${naam} is gelezen, maar er blijven geen caches over. Gelezen: ${totaal}. Weggelaten: ${redenen}.${staat.caches.length ? ' Je vorige caches blijven staan.' : ''}`);
+    toonCaches(`${naam} is gelezen, maar er komen geen caches vanzelf op de kaart. Gelezen: ${totaal}.${redenen ? ` Weggelaten: ${redenen}.` : ''}${staat.caches.length ? ' Je vorige caches blijven staan.' : ''}`);
     return;
   }
   // Wat al op de kaart stond, blijft: zo bouw je streek per streek op. Wat in het bestand staat, vervangt de oude versie.
-  const vers = new Set([...caches.map((c) => c.code), ...wegCodes]), rest = [...staat.caches, ...staat.apart].filter((c) => !vers.has(c.code));
-  staat.caches = [...rest, ...nieuw.map(metOplossing).map((c) => (c.soort === 'doosje' ? { ...c, uitleg: c.uitleg && kortUitleg(leesUitleg(c.uitleg)) } : metLeesbareUitleg(c)))];
+  const vers = new Set([...caches.filter((c) => !beter(c) || c.gevonden).map((c) => c.code), ...wegCodes]), rest = [...staat.caches, ...staat.apart].filter((c) => !vers.has(c.code));
+  staat.caches = [...rest, ...nieuw.filter((c) => !beter(c)).map(metOplossing).map((c) => (c.soort === 'doosje' ? { ...c, uitleg: c.uitleg && kortUitleg(leesUitleg(c.uitleg)) } : metLeesbareUitleg(c)))];
   staat.apart = [];
   filter();
   staat.overgeslagen = ` In je laatste bestand stonden er ${totaal}.${redenen ? ` Weggelaten: ${redenen}.` : ''}${rest.length ? ` ${rest.length} van eerder bleven staan.` : ''}`;
@@ -1912,12 +1920,13 @@ async function start() {
   $('volgorde').addEventListener('change', () => { staat.volgorde = $('volgorde').value; zoek(); });
   $('marge').value = String(staat.marge);
   $('marge').addEventListener('change', () => { staat.marge = Number($('marge').value); zoek({ inBeeld: false, vorige: lijst[gekozen]?.via ? lijst[gekozen] : null }); });
-  $('bestand').addEventListener('change', (e) => { const f = e.target.files[0]; if (f) importeer(f); });
+  $('bestand').addEventListener('change', async (e) => { for (const f of [...e.target.files]) await importeer(f); });
   $('bestand').addEventListener('click', (e) => { e.target.value = ''; }); // zo kun je hetzelfde bestand opnieuw kiezen
   $('wis').addEventListener('click', () => { const { caches, apart, nakijken, overgeslagen } = staat, w = lijst[gekozen];
     staat.caches = []; staat.apart = []; staat.nakijken = {}; staat.overgeslagen = ''; noteer('Caches gewist'); zoek({ inBeeld: false, vorige: w });
     toost('Je caches zijn gewist. Je logboek en oplossingen blijven.', 8000, () => { Object.assign(staat, { caches, apart, nakijken, overgeslagen }); zoek({ inBeeld: false, vorige: w }); });
   });
+  $('naarnakijken').addEventListener('click', () => { $('nakijkvak').open = true; $('nakijkvak').scrollIntoView({ block: 'start' }); $('nakijkkop').focus(); });
   $('terugnaar').addEventListener('click', naarEigen);
   for (const [id, naam] of [['fmoeilijk', 'moeilijk'], ['fterrein', 'terrein'], ['fgroot', 'groot']]) {
     $(id).value = String(staat.filter[naam] || 0);

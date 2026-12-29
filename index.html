@@ -102,8 +102,9 @@
   <div class="venster">
     <div class="vensterkop"><h2 id="cachekop">Geocaches</h2><button type="button" id="cachesluit">Sluiten</button></div>
     <p id="cachestand" role="status"></p>
+    <button type="button" class="tekstknop" id="naarnakijken" hidden></button>
     <div class="rij">
-      <label class="knop" for="bestand"><span id="bestandtekst">Cachebestand kiezen</span><input type="file" id="bestand"></label>
+      <label class="knop" for="bestand"><span id="bestandtekst">Cachebestand kiezen</span><input type="file" id="bestand" multiple></label>
       <button type="button" id="wis" hidden>Caches wissen</button>
     </div>
     <details id="uitlegexport">
@@ -120,7 +121,7 @@
       <ol class="genummerd">
         <li>Open op geocaching.com je lijst bij <b>Lists</b> en kies <b>Create Pocket Query</b>.</li>
         <li>Duid de dag van vandaag aan, zet <b>Caches Total</b> op 1000 en kies <b>GPX</b>.</li>
-        <li>Download het bestand via de mail of bij <b>Pocket Queries</b>, en kies het hier. Een zip mag.</li>
+        <li>Download het bestand via de mail of bij <b>Pocket Queries</b>, en kies het hier. Een zip mag, en meer bestanden tegelijk ook.</li>
       </ol>
     </details>
     <details id="uitlegandere">
