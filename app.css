@@ -93,6 +93,9 @@ ol { list-style: none; margin: 0; padding: 0; }
 .plekkeuze small { display: block; font-size: 14px; font-weight: 400; color: var(--zacht); }
 /* Het verloop van de wandeling */
 .verloop { margin: 8px 0 0; }
+.klim { margin: 0 0 4px; font-size: 15px; font-variant-numeric: tabular-nums; }
+.hoogte { display: block; width: 100%; margin-bottom: -13px; }
+.hoogte path { fill: var(--zacht); opacity: .5; }
 .baan { position: relative; height: 44px; }
 .strook { position: absolute; inset: 15px 0; display: flex; gap: 2px; }
 .strook i { min-width: 2px; border-radius: 3px; }

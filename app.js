@@ -20,19 +20,20 @@ function bewaard() {
   return s;
 }
 // De caches staan apart: ze zijn groot en veranderen zelden. Zo blijft loggen vlot.
-let cachesBewaard = null;
+let cachesBewaard = null, uitlegBewaard = lees(OPSLAG)?.overgeslagen; // die uitleg hoort bij de bewaarde caches
 function bewaar() {
   const { caches, apart, ...rest } = staat;
   const goed = schrijf(OPSLAG, rest);
   if (cachesBewaard === caches) return goed;
-  if (schrijf(`${OPSLAG}-caches`, [...caches, ...apart])) { cachesBewaard = caches; return goed; }
+  if (schrijf(`${OPSLAG}-caches`, [...caches, ...apart])) { cachesBewaard = caches; uitlegBewaard = rest.overgeslagen; return goed; }
   // Te weinig plaats: de uitleg van gewone caches kan het best gemist worden. Lukt ook dat niet, dan blijven je vorige caches bewaard.
   const kaal = (c) => (c.soort === 'doosje' ? { ...c, uitleg: undefined, teGroot: true } : c);
   staat.caches = caches.map(kaal);
   staat.apart = apart.map(kaal);
   cachesBewaard = staat.caches;
-  if (schrijf(`${OPSLAG}-caches`, [...staat.caches, ...staat.apart])) return goed;
+  if (schrijf(`${OPSLAG}-caches`, [...staat.caches, ...staat.apart])) { uitlegBewaard = rest.overgeslagen; return goed; }
   cachesBewaard = null;
+  schrijf(OPSLAG, { ...rest, overgeslagen: uitlegBewaard });
   return false;
 }
 const KEUZE = 'schatpad-wandeling';
@@ -262,10 +263,10 @@ let wijzer = null; // het punt op je wandeling dat je aanwijst
 /** Wat er te zeggen is over een punt op je wandeling. */
 function leesPunt(w, route, langs) {
   const n = Math.min(Math.max(1, route.knopen.findIndex((k) => k.langs >= langs)) - 1, w.trajecten.length - 1);
-  const rest = route.lengte - langs;
-  return langs < 20 ? ['Het begin', `Hele wandeling: ${km(route.lengte)} km, ${minuten(route.lengte)}`]
-    : rest < 20 ? ['Het einde', `Na ${km(route.lengte)} km, ${minuten(route.lengte)}`]
-      : [`Na ${ver(langs)}, ${minuten(langs)}`, samen([`Nog ${ver(rest)}, ${minuten(rest)}`, bodem(net.trajecten[w.trajecten[n]])])];
+  const rest = route.lengte - langs, p = S.profiel(net, w), hoog = p && `${Math.round(S.hoogteOp(p.lijn, langs * p.lijn.at(-1)[0] / route.lengte))} m hoog`;
+  return langs < 20 ? ['Het begin', samen([`Hele wandeling: ${km(route.lengte)} km, ${minuten(route.lengte)}`, hoog])]
+    : rest < 20 ? ['Het einde', samen([`Na ${km(route.lengte)} km, ${minuten(route.lengte)}`, hoog])]
+      : [`Na ${ver(langs)}, ${minuten(langs)}`, samen([`Nog ${ver(rest)}, ${minuten(rest)}`, bodem(net.trajecten[w.trajecten[n]]), hoog])];
 }
 function wijs(punt) {
   const p = [punt[1], punt[0]];
@@ -300,6 +301,23 @@ function tikLijn({ lng, lat }) {
   wolk(S.puntOp(t.lijn, beste.langs), namen.every(Boolean) ? `Tussen ${namen[0]} en ${namen[1]}` : 'Stuk van het netwerk', samen([`${ver(t.lengte)}, ${minuten(t.lengte)}`, bodem(t)]));
 }
 
+/** Hoeveel je stijgt, afgerond op 5 m: preciezer is het terreinmodel langs een pad niet. */
+const klim = (m) => (m < 5 ? 'bijna vlak' : `${Math.round(m / 5) * 5} m stijgen`);
+/** De hoogtelijn boven de strook. Een vlakke wandeling oogt ook vlak: 20 m verschil of meer vult de hele tekening. */
+function hoogtelijn(w) {
+  const p = S.profiel(net, w);
+  if (!p) return [];
+  const eind = p.lijn.at(-1)[0], span = p.hoogst - p.laagst || 1, rond = w.knopen[0] === w.knopen.at(-1);
+  const x = (l) => (1000 * l / eind).toFixed(1), y = (h) => (30 - 30 * (h - p.laagst) / span).toFixed(1);
+  const naam = 'http://www.w3.org/2000/svg', tekening = document.createElementNS(naam, 'svg'), vlak = document.createElementNS(naam, 'path');
+  for (const [k, v] of Object.entries({ class: 'hoogte', viewBox: '0 0 1000 40', preserveAspectRatio: 'none', 'aria-hidden': 'true' })) tekening.setAttribute(k, v);
+  tekening.style.height = `${10 + 30 * Math.min(1, span / 20)}px`;
+  vlak.setAttribute('d', `M0 40${p.lijn.map(([l, h]) => `L${x(l)} ${y(h)}`).join('')}L1000 40Z`);
+  tekening.append(vlak);
+  const daal = !rond && p.daalt >= 5 && `${Math.round(p.daalt / 5) * 5} m dalen`;
+  return [el('p', { className: 'klim', textContent: hoofd(samen([daal, `hoogste punt ${Math.round(p.hoogst)} m`, `laagste ${Math.round(p.laagst)} m`])) }), tekening];
+}
+
 /** Het verloop van je wandeling in één strook, met een schuif die het punt op de kaart aanwijst. */
 function verloop(w) {
   const route = S.maakRoute(net, w), lengte = Math.round(route.lengte);
@@ -313,7 +331,7 @@ function verloop(w) {
     ruit.style.left = `${100 * langs / route.lengte}%`;
     strook.append(ruit);
   }
-  const tekst = el('output', { id: 'schuiftekst', textContent: 'Schuif, of tik op de lijn, voor afstand en tijd.' });
+  const tekst = el('output', { id: 'schuiftekst', textContent: `Schuif, of tik op de lijn, voor afstand${net.trajecten[0].hoogte ? ', tijd en hoogte' : ' en tijd'}.` });
   const schuif = el('input', { type: 'range', id: 'schuif', min: 0, max: lengte, step: 10, value: 0, ariaLabel: 'Punt op de wandeling' });
   schuif.addEventListener('input', () => {
     const langs = Number(schuif.value), regels = leesPunt(w, route, langs);
@@ -324,7 +342,7 @@ function verloop(w) {
     tekst.textContent = regels.join('. ');
     schuif.setAttribute('aria-valuetext', tekst.textContent);
   });
-  return el('div', { className: 'verloop' }, el('div', { className: 'baan' }, strook, schuif), tekst);
+  return el('div', { className: 'verloop' }, ...hoogtelijn(w), el('div', { className: 'baan' }, strook, schuif), tekst);
 }
 
 // ---------- Tram bij de aankomst ----------
@@ -615,10 +633,11 @@ function toonLijst() {
   $('terugnaar').hidden = !staat.terugNaar;
   const gedaan = new Map(staat.wandelingen.filter((b) => b.gedaan.length).map((b) => [sleutelVan(b.code), b]));
   $('lijst').replaceChildren(...lijst.slice(0, getoond).map((w, i) => {
+    const hoogte = S.profiel(net, w);
     const open = i === gekozen && !beleef;
     const knop = el('button', { type: 'button', className: 'wandeling' },
       el('strong', { textContent: `${km(w.lengte)} km` }),
-      el('small', { textContent: `Ongeveer ${duur(w.lengte)}${w.caches.length ? ' plus zoektijd' : ''}, ${w.natuur}% natuur, ${w.onverhard}% onverhard` }));
+      el('small', { textContent: `Ongeveer ${duur(w.lengte)}${w.caches.length ? ' plus zoektijd' : ''}, ${hoogte ? `${klim(hoogte.stijgt)}, ` : ''}${w.natuur}% natuur, ${w.onverhard}% onverhard` }));
     if (w.naarStart > 0) knop.append(el('small', { textContent: `Begint op ${w.naarStart} m van ${knoopNaam(staat.van)} (in vogelvlucht)` }));
     if (w.aanloop !== undefined) knop.append(el('small', { className: 'aanloop', textContent: `Eerst ${ver(w.aanloop)} te voet, ongeveer ${minuten(w.aanloop)}, tot ${knoopNaam(w.knopen[0])}${w.aanloop < 100 ? '' : staat.soort === 'ab' ? `. Samen ${km(w.lengte + w.aanloop)} km` : `. Samen ${km(w.lengte + 2 * w.aanloop)} km, heen en terug`}` }));
     const { uitzicht, druk } = S.karakter(net, w), langs = samen([uitzicht > 0 && `langs ${tel(uitzicht, 'uitzichtpunt', 'uitzichtpunten')}`, druk >= 10 && `${druk}% langs een drukke weg`, S.vooralHeenWeer(net, w) && 'loopt vooral heen en weer']);
@@ -1542,8 +1561,8 @@ async function start() {
   $('rapport').addEventListener('click', toonRapport);
   let data;
   try {
-    const [netwerk, k, plekken] = await Promise.all([haal('data/netwerk.json'), haal('data/kaart.json'), haal('data/plekken.json').catch(() => null)]); // zonder plekken werkt de rest ook
-    net = S.maakNetwerk(netwerk); S.metPlekken(net, plekken); data = k;
+    const [netwerk, k, plekken, hoogtes] = await Promise.all([haal('data/netwerk.json'), haal('data/kaart.json'), haal('data/plekken.json').catch(() => null), haal('data/hoogtes.json').catch(() => null)]); // zonder plekken en hoogtes werkt de rest ook
+    net = S.maakNetwerk(netwerk); S.metPlekken(net, plekken); S.metHoogtes(net, hoogtes); data = k;
     belevingen = (await haal('data/belevingen.json').catch(() => [])).filter((b) => /^https:\/\//.test(b.url));
   } catch (e) {
     noteer(`FOUT bij laden: ${e.message}`);

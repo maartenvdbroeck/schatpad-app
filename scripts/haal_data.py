@@ -1,8 +1,9 @@
-"""Maakt data/netwerk.json, data/kaart.json, data/plekken.json en data/straten.json voor de testregio.
+"""Maakt data/netwerk.json, data/kaart.json, data/plekken.json, data/straten.json en data/hoogtes.json voor de testregio.
 
 Wandelnetwerk: Toerisme Vlaanderen (WFS). Kaart: Overture Maps, grotendeels OpenStreetMap (ODbL).
+Hoogte: Digitaal Hoogtemodel Vlaanderen II, terreinmodel van 1 m (WCS), agentschap Digitaal Vlaanderen.
 Gebruik: pip install -r scripts/requirements.txt && python scripts/haal_data.py
-Met het woord "straten" of "plekken" erachter vernieuw je alleen dat bestand.
+Met het woord "straten", "plekken" of "hoogtes" erachter vernieuw je alleen dat bestand.
 """
 import datetime
 import json
@@ -10,13 +11,17 @@ import math
 import os
 import sys
 import urllib.request
+import warnings
 from concurrent.futures import ThreadPoolExecutor
 
+import numpy as np
 import pyarrow as pa
 import pyarrow.compute as pc
 import pyarrow.fs as fs
 import pyarrow.parquet as pq
+import rasterio
 import shapely
+from pyproj import Transformer
 from shapely.geometry import LineString, box
 from shapely.ops import linemerge, substring, transform, unary_union
 from shapely.strtree import STRtree
@@ -24,6 +29,7 @@ from shapely.strtree import STRtree
 REGIO = (2.54, 51.06, 2.78, 51.17)  # west, zuid, oost, noord: De Panne tot Nieuwpoort
 OVERTURE = "2026-12-16.0"
 WFS = "https://geodata.toerismevlaanderen.be/geoserver/routes/wfs"
+DHMV = "https://geo.api.vlaanderen.be/dhmv/wcs"
 UIT = os.path.join(os.path.dirname(__file__), "..", "data")
 
 LAT0 = math.radians((REGIO[1] + REGIO[3]) / 2)
@@ -224,6 +230,95 @@ def plekken():
     print({s: sum(p[0] == s for p in uit) for s in gezien}, "druk:", sum(d > 50 for d in deel), "van", len(deel))
 
 
+def terrein():
+    """Hoogte van de grond in de regio, elke 5 m. Gebouwen en bomen tellen niet mee."""
+    naar_lambert = Transformer.from_crs(4326, 31370, always_xy=True)
+    hoeken = [naar_lambert.transform(x, y) for x in REGIO[::2] for y in REGIO[1::2]]
+    stap, vak = 5, 2000
+    x0, y0 = (int(min(h[i] for h in hoeken) // vak) * vak for i in (0, 1))
+    nx, ny = (int(max(h[i] for h in hoeken) // vak) + 1 - v // vak for i, v in ((0, x0), (1, y0)))
+    n = vak // stap
+    alles = np.full((ny * n, nx * n), np.nan)  # rij 0 is het zuiden
+
+    def tegel(ij):
+        x, y = x0 + ij[0] * vak, y0 + ij[1] * vak
+        url = (f"{DHMV}?service=WCS&version=2.0.1&request=GetCoverage&coverageId=DHMVII_DTM_1m&format=image/tiff"
+               f"&subset=x({x},{x + vak})&subset=y({y},{y + vak})&scalesize=x({n}),y({n})")
+        with urllib.request.urlopen(url, timeout=90) as r:
+            d = r.read()
+        begin = min(i for i in (d.find(b"II*\0"), d.find(b"MM\0*")) if i >= 0)  # het antwoord bevat ook een stuk XML
+        with warnings.catch_warnings(), rasterio.MemoryFile(d[begin:]) as m, m.open() as t:
+            return ij, t.read(1)[::-1]
+
+    with ThreadPoolExecutor(4) as ex:
+        for (i, j), a in ex.map(tegel, [(i, j) for i in range(nx) for j in range(ny)]):
+            alles[j * n:(j + 1) * n, i * n:(i + 1) * n] = a
+    alles[alles < -50] = np.nan  # zee, en buiten Vlaanderen
+
+    def hoogte(lon, lat):
+        x, y = naar_lambert.transform(lon, lat)
+        c, r = np.clip((x - x0) / stap - .5, 0, nx * n - 1.001), np.clip((y - y0) / stap - .5, 0, ny * n - 1.001)
+        i, j = r.astype(int), c.astype(int)
+        a, b = r - i, c - j
+        return (alles[i, j] * (1 - a) + alles[i + 1, j] * a) * (1 - b) + (alles[i, j + 1] * (1 - a) + alles[i + 1, j + 1] * a) * b
+
+    return hoogte
+
+
+def decodeer(rij):
+    return np.cumsum(np.array(rij).reshape(-1, 2), axis=0) / 1e5
+
+
+def hoogtes():
+    """Per traject de hoogte in decimeter, op gelijke afstanden van ongeveer 25 m, en de hoogte van elk kruispunt."""
+    hoogte = terrein()
+    # Op een brug toont een terreinmodel het water eronder: daar trekken we een rechte lijn van kant tot kant.
+    bruggen = []
+    for r in overture("transportation", "segment", ["geometry", "subtype", "road_flags"], knip=False):
+        for v in (r["road_flags"] or []) if r["subtype"] == "road" else []:
+            if {"is_bridge", "is_tunnel"} & set(v["values"] or []):
+                bruggen.append(substring(r["g"], *(v["between"] or (0, 1)), normalized=True))
+    bruggen = unary_union(bruggen).buffer(10)
+    shapely.prepare(bruggen)
+
+    with open(os.path.join(UIT, "netwerk.json"), encoding="utf-8") as fh:
+        net = json.load(fh)
+    uit, gebrugd = [], 0
+    for t in net["trajecten"]:
+        p = decodeer(t[5])
+        g = LineString(np.column_stack((p[:, 0] * MX, p[:, 1] * MY)))
+        op = np.linspace(0, g.length, max(2, round(g.length / 5) + 1))
+        q = shapely.get_coordinates(shapely.line_interpolate_point(g, op))
+        z = hoogte(q[:, 0] / MX, q[:, 1] / MY)
+        weg = shapely.covers(bruggen, shapely.points(q)) | np.isnan(z)
+        gebrugd += weg.sum()
+        if weg.all():
+            weg[[0, -1]] = False
+        z = np.interp(op, op[~weg], z[~weg])
+        # Wat glad strijken over 25 m: een stoeprand of een lijn die net naast het pad ligt, is geen klim.
+        z = np.convolve(np.pad(z, 2, mode="edge"), np.ones(5) / 5, "valid")
+        uit.append([round(10 * v) for v in np.interp(np.linspace(0, g.length, max(2, round(g.length / 25) + 1)), op, z)])
+    # Trajecten die in hetzelfde knooppunt samenkomen, krijgen daar dezelfde hoogte.
+    bij = {}
+    for t, h in zip(net["trajecten"], uit):
+        bij.setdefault(t[0], []).append(h[0])
+        bij.setdefault(t[1], []).append(h[-1])
+    for t, h in zip(net["trajecten"], uit):
+        h[0], h[-1] = (round(sum(bij[k]) / len(bij[k])) for k in t[:2])
+    schrijf("hoogtes", {"datum": datetime.date.today().isoformat(), "netwerk": net["datum"], "trajecten": uit})
+    print("laagste en hoogste:", min(map(min, uit)) / 10, max(map(max, uit)) / 10, "m; op een brug:", 5 * int(gebrugd), "m")
+
+    with open(os.path.join(UIT, "straten.json"), encoding="utf-8") as fh:
+        str_ = json.load(fh)
+    plek = np.zeros((str_["aantal"], 2))
+    for a, b, _, _, rij in str_["straten"]:
+        p = decodeer(rij)
+        plek[a], plek[b] = p[0], p[-1]
+    z = hoogte(plek[:, 0], plek[:, 1])
+    str_["hoogte"] = [None if np.isnan(v) else round(10 * v) for v in z]
+    schrijf("straten", str_)
+
+
 def schrijf(naam, d):
     os.makedirs(UIT, exist_ok=True)
     pad = os.path.join(UIT, naam + ".json")
@@ -343,3 +438,5 @@ if __name__ == "__main__":
         plekken()
     if wat[0] in ("alles", "straten"):
         straten()
+    if wat[0] in ("alles", "straten", "hoogtes"):
+        hoogtes()

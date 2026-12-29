@@ -361,3 +361,24 @@ test('herkent rondjes die vooral heen en weer lopen, en zet ze bij evenveel cach
   const [w] = rij;
   assert.equal(S.heenWeer(net, { trajecten: [w.trajecten[0], w.trajecten[0]] }), 100);
 });
+
+test('berekent stijgen en dalen, zonder kleine hobbels', () => {
+  const eigen = { datum: 'x', trajecten: [{ a: 0, b: 1, lengte: 100 }, { a: 2, b: 1, lengte: 200 }] };
+  assert.equal(S.metHoogtes(eigen, { netwerk: 'y', trajecten: [[0, 0], [0, 0]] }), false);
+  assert.equal(S.profiel(eigen, { knopen: [0, 1], trajecten: [0] }), null);
+  assert.equal(S.metHoogtes(eigen, { netwerk: 'x', trajecten: [[50, 60, 50, 150], [40, 100, 90, 150]] }), true);
+  const p = S.profiel(eigen, { knopen: [0, 1, 2], trajecten: [0, 1] }); // 5 6 5 15 | 15 9 10 4
+  assert.equal(p.stijgt, 10); assert.equal(p.daalt, 11); assert.equal(p.hoogst, 15); assert.equal(p.laagst, 4);
+  assert.equal(p.lijn.at(-1)[0], 300);
+  assert.equal(S.hoogteOp(p.lijn, 0), 5); assert.equal(S.hoogteOp(p.lijn, 300), 4); assert.equal(Math.round(S.hoogteOp(p.lijn, 200) * 10), 95);
+});
+
+test('kent de hoogte van het hele netwerk en van een omweg', () => {
+  const lees = (n) => JSON.parse(readFileSync(new URL(`../data/${n}.json`, import.meta.url))), eigen = S.maakNetwerk(lees('netwerk'));
+  assert.equal(S.metHoogtes(eigen, lees('hoogtes')), true);
+  for (const w of S.rondjes(eigen, start, 3000, 5000)) { const p = S.profiel(eigen, w); assert.ok(Math.abs(p.stijgt - p.daalt) < 5 && p.hoogst < 34 && p.laagst > -1); }
+  const wegen = S.wegenVanaf(S.maakStraten(lees('straten')), eigen, [2.6457, 51.1159]), k = S.dichtsteKnoop(eigen, [2.6457, 51.1159]).knoop, h = wegen.hoogte(k);
+  assert.equal(h[0][0], 0);
+  assert.ok(Math.abs(h.at(-1)[0] - wegen.afstand(k)) < 20);
+  assert.ok(h.every(([l], i) => !i || l >= h[i - 1][0] - 1));
+});

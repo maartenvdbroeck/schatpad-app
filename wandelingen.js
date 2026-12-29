@@ -183,14 +183,14 @@ export function puntOp(lijn, meter) {
 // ---------- Van je eigen plek naar het wandelnetwerk, over straten en paden ----------
 
 /** Straten en paden als netwerk. Drukke wegen tellen zwaarder, zodat een rustige weg voorgaat. */
-export function maakStraten({ aantal, straten }) {
+export function maakStraten({ aantal, straten, hoogte }) {
   const buren = Array.from({ length: aantal }, () => []);
   const randen = straten.map(([a, b, meter, druk, rij], i) => {
     const lijn = decodeer(rij), xs = lijn.map((p) => p[0]), ys = lijn.map((p) => p[1]);
     buren[a].push(i); buren[b].push(i);
     return { a, b, meter, zwaar: druk ? 1.5 : 1, lijn, vak: [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)] };
   });
-  return { randen, buren };
+  return { randen, buren, hoogte: hoogte?.map((h) => (h === null ? null : h / 10)) };
 }
 
 /** Het dichtste punt op een straat: welke straat, hoe ver erlangs en hoe ver ervandaan. */
@@ -264,6 +264,20 @@ export function wegenVanaf(straten, net, punt, tot = Infinity) {
     totStraat: begin.meter,
     meter: net.knopen.map((k, n) => (k.buren.length ? Math.round(begin.meter + naar(n).m + straten.knopen[n].meter) : Infinity)),
     afstand: (n) => Math.round(begin.meter + naar(n).m + straten.knopen[n].meter),
+    /** Hoogte langs `lijn(n)`, als [afstand, hoogte]: op je punt en op elk kruispunt. Null als er een ontbreekt. */
+    hoogte(n) {
+      if (!straten.hoogte) return null;
+      const { doel, r, u } = naar(n), op = (rand, l) => { const [p, q] = [straten.hoogte[rand.a], straten.hoogte[rand.b]]; return p === null || q === null ? null : p + (q - p) * l / (lengte(rand) || 1); };
+      const h = op(eerste, begin.langs), einde = op(r, doel.langs), uit = [];
+      let l = begin.meter + naar(n).m, k = u;
+      uit.push([l + straten.knopen[n].meter, einde], [l, einde]);
+      if (u !== null) {
+        l -= u === r.a ? doel.langs : lengte(r) - doel.langs;
+        for (; ;) { uit.push([l, straten.hoogte[k]]); if (!via[k]) break; l -= randen[via[k].i].meter; k = via[k].u; }
+      }
+      uit.push([begin.meter, h], [0, h]);
+      return uit.some(([, z]) => z === null) ? null : uit.reverse();
+    },
     lijn(n) {
       const { doel, r, u } = naar(n);
       if (u === null) return [punt, ...knip(r.lijn, begin.langs, doel.langs), net.knopen[n].punt];
@@ -354,7 +368,7 @@ function viaPunt(net, straten, w, { code, punt, op }, verlies) {
   if (!plek) return null;
   // De cache wordt een eigen knoop zonder buren: het zoeken naar wandelingen ziet die niet.
   const nieuw = net.knopen.push({ punt, nr: null, buren: [], eigen: code }) - 1;
-  const stuk = (n) => net.trajecten.push({ a: nieuw, b: n, lengte: wegen.afstand(n), natuur: null, onverhard: null, lijn: wegen.lijn(n) }) - 1;
+  const stuk = (n) => net.trajecten.push({ a: nieuw, b: n, lengte: wegen.afstand(n), natuur: null, onverhard: null, lijn: wegen.lijn(n), hoogte: wegen.hoogte(n) }) - 1;
   const van = w.knopen[plek.i], einde = w.knopen[plek.vervang ? plek.i + 1 : plek.i], heen = stuk(van);
   net.bij = new WeakMap(); // de afstand van caches tot de trajecten opnieuw bekijken
   return voegIn({ ...w, op: plek }, plek, [nieuw, einde], [heen, einde === van ? heen : stuk(einde)]);
@@ -545,6 +559,44 @@ export function metPlekken(net, data) {
     t.uitzicht = net.plekken.flatMap((p, n) => (p.soort === 'uitzicht' && totLijn(p.punt, t.lijn).meter <= LANGS.uitzicht ? [n] : []));
   });
   return true;
+}
+
+/** Zet de hoogte bij elk traject, als [afstand, hoogte] in meter. */
+export function metHoogtes(net, data) {
+  if (data?.netwerk !== net.datum || data.trajecten?.length !== net.trajecten.length) return false;
+  net.trajecten.forEach((t, i) => { const rij = data.trajecten[i]; t.hoogte = rij.map((h, n) => [t.lengte * n / (rij.length - 1), h / 10]); });
+  return true;
+}
+
+const KLIM = 2; // kleinere hobbels tellen niet mee als stijgen of dalen
+
+/** Het hoogteprofiel van een wandeling, met hoeveel je stijgt en daalt. Null als de hoogte van een stuk ontbreekt. */
+export function profiel(net, w) {
+  const lijn = [];
+  let langs = 0;
+  for (const [i, n] of w.trajecten.entries()) {
+    const { a, lengte, hoogte } = net.trajecten[n];
+    if (!hoogte) return null;
+    const heen = a === w.knopen[i], vol = hoogte.at(-1)[0] || 1;
+    for (const [l, h] of heen ? hoogte : [...hoogte].reverse()) lijn.push([langs + (heen ? l : vol - l) * lengte / vol, h]);
+    langs += lengte;
+  }
+  // Een klim telt pas als hij minstens KLIM meter hoog is; anders zou elke rimpel in het terrein meetellen.
+  let stijgt = 0, daalt = 0, keer = lijn[0][1], top = keer, dal = keer, richting = 0;
+  for (const [, h] of lijn) {
+    top = Math.max(top, h); dal = Math.min(dal, h);
+    if (richting >= 0 && top - h >= KLIM) { stijgt += richting ? top - keer : 0; keer = top; dal = h; richting = -1; }
+    else if (richting <= 0 && h - dal >= KLIM) { daalt += richting ? keer - dal : 0; keer = dal; top = h; richting = 1; }
+  }
+  if (richting > 0) stijgt += top - keer;
+  if (richting < 0) daalt += keer - dal;
+  return { lijn, stijgt, daalt, laagst: Math.min(...lijn.map((p) => p[1])), hoogst: Math.max(...lijn.map((p) => p[1])) };
+}
+
+/** De hoogte na zoveel meter, uit de lijn van een profiel. */
+export function hoogteOp(lijn, meter) {
+  const i = Math.max(1, lijn.findIndex(([l]) => l >= meter)), [l, h] = lijn[i - 1], [m, g] = lijn[i];
+  return m > l ? h + (g - h) * Math.min(1, Math.max(0, (meter - l) / (m - l))) : g;
 }
 
 /** Wat een wandeling mooi of minder mooi maakt: uitzichtpunten, en hoeveel procent langs een drukke weg loopt. */

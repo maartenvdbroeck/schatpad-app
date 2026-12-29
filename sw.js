@@ -1,7 +1,7 @@
 // Laat Schatpad werken zonder internet, en ontvangt een bestand dat je vanuit een andere app, zoals c:geo, deelt.
 // Je bestand blijft op je toestel: het wordt hier opgevangen en gaat nooit naar een server.
-const VERSIE = '8522e9df75'; // scripts/maak_openbaar.mjs vult dit en de lijst in; 'dev' bewaart niets
-const BESTANDEN = ["app.css","app.js","data/belevingen.json","data/kaart.json","data/netwerk.json","data/plekken.json","data/straten.json","icoon/192.png","icoon/512.png","index.html","manifest.webmanifest","rapport.js","vendor/leaflet.css","vendor/leaflet.js","vendor/overpass-latin-400-normal.woff2","vendor/overpass-latin-700-normal.woff2","wandelingen.js"];
+const VERSIE = '5557a17b27'; // scripts/maak_openbaar.mjs vult dit en de lijst in; 'dev' bewaart niets
+const BESTANDEN = ["app.css","app.js","data/belevingen.json","data/hoogtes.json","data/kaart.json","data/netwerk.json","data/plekken.json","data/straten.json","icoon/192.png","icoon/512.png","index.html","manifest.webmanifest","rapport.js","vendor/leaflet.css","vendor/leaflet.js","vendor/overpass-latin-400-normal.woff2","vendor/overpass-latin-700-normal.woff2","wandelingen.js"];
 const LA = `schatpad-app-${VERSIE}`;
 
 self.addEventListener('install', (e) => {
