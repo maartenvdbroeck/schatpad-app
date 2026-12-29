@@ -426,15 +426,44 @@ function kiesKnoop(i) {
 }
 
 /** Kiest een vertrek of aankomst, met een weg terug. */
-function zetPunt(welk, i) {
+function zetPunt(welk, i, open = null) {
   const oud = { van: staat.van, naar: staat.naar, aanloop, w: huidige() };
   if (welk === 'van') { zetPlek(null); if (staat.naar === i) staat.naar = null; }
   staat[welk] = i;
-  zoek();
-  if (oud.w) toost(`${hoofd(knoopNaam(i))} gekozen.`, 8000, () => {
+  if (open) delete staat.terugNaar;
+  zoek({ vorige: open });
+  if (oud.w) toost(`${haltes.find((h) => h.knoop === i)?.naam || hoofd(knoopNaam(i))} gekozen.`, 8000, () => {
     staat.van = oud.van; staat.naar = oud.naar; zetPlek(oud.aanloop);
     zoek({ vorige: oud.w });
   });
+}
+
+const teDoen = (c) => S.isDoosje(c) && !staat.log[c.code];
+
+/** De drie tramhaltes met het beste rondje voor caches; null maakt de lijst leeg. */
+let besteZoek = 0;
+function toonBesten(rij) {
+  besteZoek++;
+  $('meeste').setAttribute('aria-expanded', !!rij);
+  $('besten').replaceChildren(...(!rij ? [] : !rij.length ? [el('p', { className: 'tip', textContent: 'Bij geen enkele tramhalte ligt een cache langs een rondje van deze afstand. Kies een langere afstand.' })]
+    : rij.map(({ start, w }) => {
+      const knop = el('button', { type: 'button' }, el('strong', { textContent: start.naam }), el('small', { textContent: `${tel(w.caches.length, 'cache', 'caches')}, ${km(w.lengte)} km, ${w.natuur}% natuur` }));
+      knop.addEventListener('click', () => {
+        zetPunt('van', start.knoop, w);
+        noteer('Start gekozen bij de meeste caches');
+        $('lijstkop').scrollIntoView({ block: 'start' });
+      });
+      return knop;
+    })));
+}
+async function zoekBesten() {
+  if ($('besten').childElementCount) { toonBesten(null); return; }
+  const [min, max] = staat.km.split('-').map((k) => k * 1000);
+  const nr = ++besteZoek;
+  $('besten').replaceChildren(el('p', { className: 'tip', textContent: 'Even zoeken bij alle tramhaltes…' }));
+  // tussen twee haltes krijgt het scherm even tijd; kies je intussen iets anders, dan stopt het zoeken
+  const rij = await S.besteStarts(net, haltes, staat.caches, { min, max, marge: staat.marge, telt: teDoen, verder: () => new Promise((r) => { setTimeout(() => r(nr === besteZoek), 0); }) });
+  if (rij && nr === besteZoek) toonBesten(rij);
 }
 
 // ---------- Je wandeling uitbreiden ----------
@@ -849,6 +878,8 @@ function telExtra(caches) {
 
 let laatsteFout = '';
 function toonCaches(fout) {
+  $('meeste').hidden = staat.soort === 'ab' || !staat.caches.some(teDoen);
+  toonBesten(null); // een andere filter, afstand of vondst geeft andere starts
   const n = staat.caches.length + staat.apart.length, per = (...s) => staat.caches.filter((c) => s.includes(c.soort || 'doosje')).length;
   const oud = n && staat.caches.some((c) => !c.soort);
   $('cachestand').className = fout ? 'fout' : '';
@@ -1505,6 +1536,7 @@ async function start() {
   if (!geldig(staat.van)) staat.van = haltes.find((h) => h.naam === 'Koksijde Ster der Zee')?.knoop ?? haltes[0].knoop;
   if (!geldig(staat.naar)) staat.naar = null;
 
+  $('meeste').addEventListener('click', zoekBesten);
   for (const r of document.querySelectorAll('[name=soort]')) {
     r.checked = r.value === staat.soort;
     r.addEventListener('change', () => { staat.soort = r.value; zoek(); });

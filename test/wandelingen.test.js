@@ -332,3 +332,22 @@ test('een stuk dat je drie keer loopt, valt op', () => {
   assert.equal(S.drieKeer([p, q, p]), 0);
   assert.ok(S.drieKeer([p, q, p, q]) > 150);
 });
+
+test('de beste startplaatsen hebben de meeste caches, elk rondje één keer', async () => {
+  const haltes = JSON.parse(readFileSync(new URL('../data/kaart.json', import.meta.url))).haltes.map(([naam, x, y]) => ({ naam, knoop: S.dichtsteKnoop(net, [x, y]).knoop }));
+  let s = 3;
+  const toeval = () => (s = (s * 16807) % 2147483647) / 2147483647;
+  const caches = Array.from({ length: 78 }, (_, i) => ({ code: `N${i}`, punt: [2.55 + toeval() * 0.2, 51.08 + toeval() * 0.08], soort: i % 5 ? 'doosje' : 'mystery' }));
+  const keuze = { min: 3000, max: 5000, marge: 100, telt: S.isDoosje }, beste = await S.besteStarts(net, haltes, caches, keuze);
+  const hoogste = haltes.map((h) => S.rangschik(net, S.rondjes(net, h.knoop, 3000, 5000), caches, 100)[0]?.caches.length || 0).sort((a, b) => b - a);
+  assert.ok(beste.length >= 2 && beste.length <= 3);
+  assert.equal(beste[0].w.caches.length, hoogste[0]);
+  beste.forEach(({ start: h, w }, i) => {
+    assert.ok(!i || beste[i - 1].w.caches.length >= w.caches.length);
+    assert.ok(w.lengte >= 3000 && w.lengte <= 5000);
+    assert.ok(S.rondjes(net, h.knoop, 3000, 5000).some((r) => r.sleutel === w.sleutel));
+  });
+  assert.equal(new Set(beste.map(({ w }) => [...w.caches].sort().join())).size, beste.length);
+  assert.deepEqual(await S.besteStarts(net, haltes, [], keuze), []);
+  assert.equal(await S.besteStarts(net, haltes, caches, { ...keuze, verder: () => false }), null);
+});

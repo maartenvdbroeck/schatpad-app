@@ -239,3 +239,10 @@ body.onderweg #toost { bottom: auto; top: max(12px, env(safe-area-inset-top, 0px
 .meercaches { align-items: center; justify-content: space-between; margin-bottom: 14px; }
 .meercaches[hidden] { display: none; }
 .meercaches span { flex: 1 1 180px; }
+#meeste { margin-top: 10px; }
+#lijstkop { scroll-margin-top: calc(max(44vh, 240px) + 14px); }
+@media (min-width: 860px) { #lijstkop { scroll-margin-top: 14px; } }
+#besten { display: grid; gap: 8px; width: 100%; }
+#besten:not(:empty) { margin-top: 8px; }
+#besten button { display: grid; gap: 2px; text-align: left; }
+#besten small { font-weight: 400; }

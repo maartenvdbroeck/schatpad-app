@@ -476,6 +476,20 @@ export function rangschik(net, wandelingen, caches, marge, telt = isDoosje, volg
   return [...gekozen, ...rest];
 }
 
+/** De startplaatsen met de meeste caches langs hun beste rondje. Rondjes met dezelfde caches staan er één keer, bij de dichtste start. `verder` wordt per start gevraagd: false stopt het zoeken. */
+export async function besteStarts(net, starts, caches, { min, max, marge, telt, verder = () => true }, hoeveel = 3) {
+  const per = new Map();
+  for (const start of starts) {
+    if (!await verder()) return null;
+    const [w] = rangschik(net, rondjes(net, start.knoop, min, max), caches, marge, telt);
+    if (!w?.caches.length) continue;
+    const zelfde = [...w.caches].sort((a, b) => a - b).join(), al = per.get(zelfde);
+    if (!al || w.naarStart < al.w.naarStart) per.set(zelfde, { start, w });
+  }
+  const mooi = ({ w }) => w.natuur + w.onverhard;
+  return [...per.values()].sort((p, q) => q.w.caches.length - p.w.caches.length || mooi(q) - mooi(p)).slice(0, hoeveel);
+}
+
 // ---------- Plekken langs de weg ----------
 
 /** Hoe ver van het pad een plek nog telt als langs de wandeling. */
