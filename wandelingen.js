@@ -245,12 +245,39 @@ export function metAanloop(wegen, w) {
   return { ...w, knopen: rond ? [...knopen, knopen[0]] : knopen, trajecten: rond ? draai(w.trajecten) : w.trajecten, naarStart: 0, aanloop: wegen.meter[knopen[0]] };
 }
 
+/** Trajecten binnen 200 meter van een punt; per punt één keer berekend. */
+function trajectenBij(net, punt) {
+  net.bij ??= new WeakMap();
+  if (!net.bij.has(punt)) {
+    const kx = 111320 * Math.cos(punt[1] * RAD), uit = [];
+    net.trajecten.forEach((t, j) => {
+      t.vak ??= [0, 1].flatMap((a) => { const r = t.lijn.map((p) => p[a]); return [Math.min(...r), Math.max(...r)]; });
+      if ((t.vak[0] - punt[0]) * kx > 200 || (punt[0] - t.vak[1]) * kx > 200 || (t.vak[2] - punt[1]) * MY > 200 || (punt[1] - t.vak[3]) * MY > 200) return;
+      const { meter } = totLijn(punt, t.lijn);
+      if (meter <= 200) uit.push([j, meter]);
+    });
+    net.bij.set(punt, uit);
+  }
+  return net.bij.get(punt);
+}
+
+/** Een eerder gekozen wandeling opnieuw opbouwen, of null als het netwerk intussen veranderde. */
+export function herstel(net, w) {
+  try {
+    const { knopen, trajecten } = w;
+    if (!trajecten.length || knopen.length !== trajecten.length + 1) return null;
+    for (let i = 0; i < trajecten.length; i++) {
+      const { a, b } = net.trajecten[trajecten[i]], [p, q] = [knopen[i], knopen[i + 1]];
+      if (!(a === p && b === q) && !(a === q && b === p)) return null;
+    }
+    return verrijk(net, { knopen, trajecten, lengte: trajecten.reduce((s, t) => s + net.trajecten[t].lengte, 0), naarStart: 0 });
+  } catch { return null; }
+}
+
 /** Telt per wandeling de caches binnen `marge` meter; zet de beste en onderling verschillende vooraan. Met een aanloop gaat wat dichtbij is voor. */
 export function rangschik(net, wandelingen, caches, marge, telt = isDoosje) {
   const perTraject = net.trajecten.map(() => []);
-  caches.forEach((c, i) => net.trajecten.forEach((t, j) => {
-    if (totLijn(c.punt, t.lijn).meter <= marge) perTraject[j].push(i);
-  }));
+  caches.forEach((c, i) => trajectenBij(net, c.punt).forEach(([j, meter]) => { if (meter <= marge) perTraject[j].push(i); }));
   const rij = wandelingen.map((w) => {
     const langs = [...new Set(w.trajecten.flatMap((t) => perTraject[t]))];
     return { ...w, caches: langs.filter((i) => telt(caches[i])), extra: langs.filter((i) => !telt(caches[i])) };
@@ -349,9 +376,13 @@ export function leesCaches(docs) {
     if (!stappen.has(ouder)) stappen.set(ouder, []);
     stappen.get(ouder).push({ naam: tekst(w, 'desc'), punt: plek(w), uitleg: tekst(w, 'cmt'), soort: /parking/i.test(soort) ? 'parking' : /final/i.test(soort) ? 'einde' : 'stap' });
   }
+  const gezien = new Set();
   for (const w of punten) {
     const detail = alle(w, 'cache')[0], type = `${tekst(w, 'type')} ${tekst(detail, 'type')}`;
     if (!detail && !/^geocache/i.test(type)) continue; // parkeerplaats of ander hulppunt
+    const id = tekst(w, 'name');
+    if (id && detail && gezien.has(id)) continue; // dezelfde cache in twee lijsten
+    gezien.add(id);
     totaal++;
     const laatWeg = (reden) => { weg[reden] = (weg[reden] || 0) + 1; };
     const punt = plek(w), code = tekst(w, 'name');
@@ -377,7 +408,8 @@ export function leesCaches(docs) {
       else if (isBonus(c.naam, kenmerken, `${uitleg} ${eigen.map((s) => s.uitleg).join(' ')}`)) { laatWeg('bonus'); continue; }
       else c.soort = 'mystery';
     } else if (/^\s*geocache( found)?\s*$/i.test(type)) { laatWeg('zonder cachesoort in het bestand'); continue; } else { laatWeg(/earth/i.test(type) ? 'Earthcache' : /letterbox/i.test(type) ? 'Letterbox' : 'Event of andere soort'); continue; }
-    if (c.soort !== 'doosje') {
+    c.grootte = tekst(detail, 'container');
+    if (c.soort === 'doosje') { if (uitleg) c.uitleg = uitleg; } else {
       if (!uitleg && !eigen.some((s) => s.uitleg)) { laatWeg('zonder uitleg in het bestand'); continue; }
       // Heb je de puzzel in c:geo opgelost, dan is dit punt al de echte plek.
       if (/multi|mystery/.test(c.soort) && alle(w, 'LatBeforeCorrect').length) c.opgelost = true;
@@ -404,12 +436,12 @@ export const nogTeDoen = (belevingen, dag) => belevingen.filter((b) => b.tot >= 
 
 const veilig = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
-export function maakGpx(naam, lijn) {
+export function maakGpx(naam, lijn, caches = []) {
   const punten = lijn.map(([x, y]) => `<trkpt lat="${y.toFixed(5)}" lon="${x.toFixed(5)}"/>`).join('\n');
   return `<?xml version="1.0" encoding="UTF-8"?>
 <gpx version="1.1" creator="Schatpad" xmlns="http://www.topografix.com/GPX/1/1">
 <metadata><desc>Wandelnetwerk: Toerisme Vlaanderen</desc></metadata>
-<trk><name>${veilig(naam)}</name><trkseg>
+${caches.map((c) => `<wpt lat="${c.punt[1].toFixed(5)}" lon="${c.punt[0].toFixed(5)}"><name>${veilig(c.naam)}</name><desc>${veilig(c.code)}</desc><sym>Geocache</sym></wpt>\n`).join('')}<trk><name>${veilig(naam)}</name><trkseg>
 ${punten}
 </trkseg></trk>
 </gpx>

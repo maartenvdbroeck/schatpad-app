@@ -219,11 +219,13 @@ def main():
                 haltes.setdefault(r["names"]["primary"], []).append(c)
 
     weg = lambda *kl: [r["g"] for r in wegen if r["subtype"] == "road" and r["class"] in kl]
+    # Een beschermd zeegebied is geen natuur om in te wandelen; de kaart kleurt water als water.
+    nat = unary_union([r["g"] for r in water if r["g"].geom_type in ("Polygon", "MultiPolygon")])
     kaart = {
         "regio": REGIO,
         "vlakken": {
             "bebouwd": vlakken(kies(grond, "residential", "industrial", "commercial"), 5, 2000),
-            "groen": vlakken(reservaat + struik, 4, 800),
+            "groen": vlakken([unary_union(reservaat + struik).difference(nat)], 4, 800),
             "park": vlakken(park + kies(grond, "recreation_ground", "fairway"), 4, 800),
             "bos": vlakken(bos, 3, 400),
             "zand": vlakken(zand, 4, 800),
@@ -244,7 +246,7 @@ def main():
 
     # Per traject schatten we hoeveel door natuur loopt en hoeveel onverhard is.
     natuur = unary_union([g for g in bos + struik + zand + reservaat + park
-                          if g.geom_type in ("Polygon", "MultiPolygon")])
+                          if g.geom_type in ("Polygon", "MultiPolygon")]).difference(nat)
     shapely.prepare(natuur)
     straten = [r for r in wegen if r["subtype"] == "road"]
     boom = STRtree([r["g"] for r in straten])
