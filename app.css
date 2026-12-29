@@ -92,8 +92,8 @@ ol { list-style: none; margin: 0; padding: 0; }
 .log { border-color: var(--cache); }
 .log.aan { background: var(--k-net); border-color: var(--k-net); color: var(--papier); }
 .zacht, .stappen .zacht { color: var(--zacht); font-size: 14px; margin: 0; }
-#logvak { margin-top: 16px; border-top: 1px solid var(--lijn); padding-top: 8px; }
-#logvak summary { font-weight: 700; font-size: 16px; min-height: 44px; padding-top: 10px; }
+#logvak, #verborgenvak { margin-top: 16px; border-top: 1px solid var(--lijn); padding-top: 8px; }
+#logvak summary, #verborgenvak summary { font-weight: 700; font-size: 16px; min-height: 44px; padding-top: 10px; }
 dialog.blad { width: min(100vw, 560px); max-width: none; max-height: 82dvh; margin: auto auto 0; padding: 0; border: 0; border-radius: 12px 12px 0 0; background: var(--papier); color: var(--inkt); overflow-y: auto; }
 dialog.blad::backdrop { background: rgb(0 0 0 / .45); }
 .venster { padding: 0 16px 28px; }
@@ -183,3 +183,22 @@ summary:focus-visible { outline: 3px solid var(--route); outline-offset: 2px; }
 .menu { display: grid; gap: 8px; }
 .menu button { display: grid; gap: 2px; text-align: start; min-height: 52px; }
 .menu small { font-weight: 400; font-size: 14px; color: var(--zacht); }
+
+/* Onderweg: de kaart vult het scherm, met onderaan wat er nu komt */
+.startknop { width: 100%; justify-content: center; min-height: 52px; margin-bottom: 12px; background: var(--route); border-color: var(--route); color: var(--op-route); font-size: 18px; }
+body.onderweg { display: flex; flex-direction: column; height: 100vh; height: 100dvh; overflow: hidden; }
+body.onderweg main, body.onderweg #kaartbestand { display: none; }
+body.onderweg #kaart { position: relative; flex: 1; height: auto; min-height: 0; border-left: 0; border-bottom: 3px solid var(--inkt); }
+#onderweg { padding: 10px 16px max(12px, env(safe-area-inset-bottom, 0px)); display: grid; gap: 10px; }
+.owrij { display: flex; align-items: center; gap: 12px; }
+.owrij > div { flex: 1; }
+.owrij strong { display: block; font-size: 26px; line-height: 1.15; }
+.owrij small { display: block; color: var(--zacht); font-size: 14px; }
+#owbord { min-width: 52px; height: 52px; font-size: 22px; }
+#owbord.leeg { min-width: 26px; width: 26px; height: 26px; margin: 0 13px; }
+#owcachenaam { flex: 1; display: grid; text-align: start; min-height: 56px; overflow-wrap: anywhere; }
+#owgevonden { min-height: 56px; background: var(--cache); color: var(--op-cache); }
+#owmelding { margin: 0; padding: 8px 12px; border-radius: 6px; background: var(--vlak); font-weight: 700; }
+#owmelding:empty { display: none; }
+#owmelding.let { background: var(--route); color: var(--op-route); }
+body.onderweg #toost { bottom: auto; top: max(12px, env(safe-area-inset-top, 0px)); max-width: calc(100vw - 90px); left: 12px; translate: none; }

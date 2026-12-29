@@ -39,7 +39,7 @@ export function dichtsteKnoop(net, punt, mag = () => true) {
 }
 
 /** Kortste afstand van elke knoop tot het doel (Dijkstra). Trajecten in `zwaar` tellen anderhalf keer. */
-function afstandenTot(net, doel, zwaar = new Set()) {
+export function afstandenTot(net, doel, zwaar = new Set()) {
   const d = new Array(net.knopen.length).fill(Infinity), via = [], klaar = new Set();
   d[doel] = 0;
   for (;;) {
@@ -395,6 +395,57 @@ export function rangschik(net, wandelingen, caches, marge, telt = isDoosje, volg
   return [...gekozen, ...rest];
 }
 
+// ---------- Onderweg ----------
+
+/** De route om te volgen: de lijn, en hoe ver langs die lijn elk knooppunt ligt. */
+export function maakRoute(net, w) {
+  let langs = 0;
+  const knopen = [{ i: w.knopen[0], langs: 0 }], lijn = [];
+  w.trajecten.forEach((t, n) => {
+    const deel = lijnVan(net, { knopen: [w.knopen[n]], trajecten: [t] });
+    for (let i = 1; i < deel.length; i++) langs += afstand(deel[i - 1], deel[i]);
+    lijn.push(...(n ? deel.slice(1) : deel));
+    knopen.push({ i: w.knopen[n + 1], langs });
+  });
+  return { lijn, knopen, lengte: langs, rond: w.knopen[0] === w.knopen.at(-1) };
+}
+
+export const keerOm = (r) => ({ ...r, lijn: [...r.lijn].reverse(), knopen: r.knopen.map((k) => ({ ...k, langs: r.lengte - k.langs })).reverse() });
+
+/** Volgt je langs de route. `stand` is wat deze functie de vorige keer teruggaf, of null bij het begin. */
+export function volg(route, stand, punt) {
+  const { lijn, lengte, rond } = route, kx = 111320 * Math.cos(punt[1] * RAD);
+  const stap = (l) => { const d = l - stand.langs; return !rond ? d : d > lengte / 2 ? d - lengte : d < -lengte / 2 ? d + lengte : d; };
+  let beste = null, dichtst = Infinity, l = 0;
+  const kwijt = stand?.kwijt || 0, los = !stand?.op || kwijt >= 3; // pas na drie metingen ernaast mag je elders op de route verdergaan
+  for (let i = 1; i < lijn.length; i++) {
+    const ax = (lijn[i - 1][0] - punt[0]) * kx, ay = (lijn[i - 1][1] - punt[1]) * MY;
+    const dx = (lijn[i][0] - lijn[i - 1][0]) * kx, dy = (lijn[i][1] - lijn[i - 1][1]) * MY;
+    const d = Math.hypot(dx, dy), f = d ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / (d * d))) : 0;
+    const meter = Math.hypot(ax + f * dx, ay + f * dy), langs = l + f * d;
+    l += d;
+    dichtst = Math.min(dichtst, meter);
+    // Waar de route twee keer langs dezelfde plek komt, telt het stuk dat aansluit op waar je was; vooruit gaat voor.
+    const s = stand?.op ? stap(langs) : langs, straf = Math.min(60, Math.abs(s) * (stand?.op && s < 0 ? 0.06 : 0.02));
+    if (!los && Math.abs(s) > 150) continue;
+    if (!beste || meter + straf < beste.score) beste = { score: meter + straf, meter, langs };
+  }
+  const { langs } = beste || stand, op = !!beste && beste.meter <= 50, meter = op ? beste.meter : dichtst;
+  if (!op || !stand?.op) return { route, meter, kwijt: op ? 0 : kwijt + 1, langs: op ? langs : stand?.langs ?? 0, op: stand?.op || op, gelopen: stand?.gelopen ?? (rond ? 0 : langs), top: stand?.top ?? 0 };
+  const gelopen = stand.gelopen + stap(langs), top = Math.max(stand.top, gelopen);
+  if (rond && gelopen < top - 80 + Math.min(40, 40 - Math.min(40, top))) { // je loopt de andere kant op
+    const nieuw = top < 40 ? -gelopen : lengte - gelopen;
+    return { route: keerOm(route), meter, langs: lengte - langs, op: true, gelopen: nieuw, top: nieuw, gedraaid: true };
+  }
+  return { route, meter, langs, op: true, gelopen, top };
+}
+
+/** Hoeveel meter langs de route tot een punt dat verderop ligt; negatief als je er voorbij bent. */
+export function nogTot({ route, langs }, doel) {
+  const d = doel - langs;
+  return route.rond && d < -80 ? d + route.lengte : d;
+}
+
 export function cachesLangs(lijn, caches, marge) {
   return caches.map((c) => ({ ...c, ...totLijn(c.punt, lijn) }))
     .filter((c) => c.meter <= marge)
@@ -448,10 +499,18 @@ const isBonus = (naam, kenmerken, tekst) => kenmerken.includes('bonus cache') ||
   || /waarden? nodig uit|waarde[ns] .{0,20}uit de .{0,20}caches|for the final offensive|eindoffensief/i.test(tekst);
 
 /**
+ * Mag een Mystery op de kaart? Alleen als je hem al oploste, of als een filmpje in de uitleg iedereen er gewoon naartoe
+ * brengt. Aan een bestand is niet te zien of een raadsel voorkennis vraagt, zoals wie de eigenaar is; bij twijfel valt hij weg.
+ */
+export const oplosbaar = (c) => c.soort !== 'mystery' || !!c.opgelost
+  || (Number(c.moeilijkheid) > 0 && Number(c.moeilijkheid) <= 2 && /https?:\/\/([\w-]+\.)?(youtu\.be|youtube\.com|vimeo\.com)\//.test(JSON.stringify([c.uitleg, c.stappen])));
+
+/**
  * Leest de caches uit een of meer GPX-documenten die bij elkaar horen, uit c:geo of een andere app. `soort` van elke cache is:
  * doosje, challenge (ligt op het punt), multi, mystery (opdracht vooraf) of uitzicht (Virtual).
+ * `bekend(code)` zegt of je een Mystery al in Schatpad oploste.
  */
-export function leesCaches(docs) {
+export function leesCaches(docs, bekend = () => false) {
   docs = [docs].flat();
   for (const doc of docs) {
     if (doc.getElementsByTagName('parsererror').length || !doc.getElementsByTagNameNS('*', 'gpx').length) throw new Error('geen-gpx');
@@ -513,6 +572,7 @@ export function leesCaches(docs) {
       // Heb je de puzzel in c:geo opgelost, dan is dit punt al de echte plek.
       if (/multi|mystery/.test(c.soort) && alle(w, 'LatBeforeCorrect').length) c.opgelost = true;
       Object.assign(c, { uitleg, stappen: eigen });
+      if (!oplosbaar(c) && !bekend(code)) { laatWeg('Mystery die een puzzel of voorkennis vraagt'); continue; }
     }
     caches.push(c);
   }

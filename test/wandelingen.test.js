@@ -81,15 +81,15 @@ test('c:geo-bestand: gewone caches, en andere soorten met hun uitleg', () => {
     wpt('GC1', 'Traditional Cache'), wpt('GC4', 'Traditional Cache', '', 'available="False" archived="False"'),
     cache('KORT', 'Multi-cache'), stap('KORT', 'Physical Stage', 51.1125, 2.6455), stap('KORT', 'Final Location', 0, 0),
     cache('LANG', 'Multi-cache'), stap('LANG', 'Physical Stage', 51.1125, 2.6455), stap('LANG', 'Virtual Stage', 0, 0),
-    cache('LEEG', 'Unknown Cache', { lang: '' }), cache('PUZZEL', 'Unknown Cache'), cache('BONUS', 'Unknown Cache', { naam: 'Bonus Adventure Lab' }),
+    cache('LEEG', 'Unknown Cache', { lang: '' }), cache('PUZZEL', 'Unknown Cache'), cache('FILM', 'Unknown Cache', { lang: 'https://youtu.be/abc' }), cache('ZWAAR', 'Unknown Cache', { d: 3, lang: 'https://youtu.be/abc' }), cache('BONUS', 'Unknown Cache', { naam: 'Bonus Adventure Lab' }),
     cache('OPGELOST', 'Unknown Cache', { na: '<gsak:wptExtension xmlns:gsak="s"><gsak:LatBeforeCorrect>51.1</gsak:LatBeforeCorrect></gsak:wptExtension>' }),
     cache('EIS', 'Unknown Cache', { extra: '<groundspeak:attributes><groundspeak:attribute id="71" inc="1">Challenge cache</groundspeak:attribute></groundspeak:attributes>' }),
     cache('ZICHT', 'Virtual Cache'), cache('AARDE', 'Earthcache'), cache('BRIEF', 'Letterbox hybrid'),
     '<wpt lat="51.1" lon="2.6"><name>P1</name><type>Waypoint|Parking Area</type></wpt>',
   ].join('')));
-  assert.equal(totaal, 12);
-  assert.deepEqual(Object.fromEntries(caches.map((c) => [c.code, c.soort])), { GC1: 'doosje', KORT: 'multi', PUZZEL: 'mystery', OPGELOST: 'mystery', EIS: 'challenge', ZICHT: 'uitzicht' });
-  assert.deepEqual(weg, { 'niet actief': 1, 'lange of moeilijke Multi': 1, 'zonder uitleg in het bestand': 1, bonus: 1, Earthcache: 1, Letterbox: 1 });
+  assert.equal(totaal, 14);
+  assert.deepEqual(Object.fromEntries(caches.map((c) => [c.code, c.soort])), { GC1: 'doosje', KORT: 'multi', FILM: 'mystery', OPGELOST: 'mystery', EIS: 'challenge', ZICHT: 'uitzicht' });
+  assert.deepEqual(weg, { 'niet actief': 1, 'lange of moeilijke Multi': 1, 'zonder uitleg in het bestand': 1, bonus: 1, 'Mystery die een puzzel of voorkennis vraagt': 2, Earthcache: 1, Letterbox: 1 });
   assert.deepEqual(caches.filter(S.isDoosje).map((c) => c.code), ['GC1', 'OPGELOST', 'EIS']);
   assert.deepEqual(caches[1].stappen.map((x) => [x.soort, x.punt, x.uitleg]), [['stap', [2.6455, 51.1125], 'Zoek het getal'], ['einde', null, 'Zoek het getal']]);
 });
@@ -211,4 +211,40 @@ test('een cache toevoegen brengt de wandeling tot bij de cache', () => {
 test('meeste natuur eerst', () => {
   const r = S.rangschik(net, S.rondjes(net, start, 3000, 5000), [], 50, undefined, 'natuur');
   assert.ok(r[0].natuur + r[0].onverhard >= Math.max(...r.map((w) => w.natuur + w.onverhard)) - 20);
+});
+
+test('onderweg: een rondje volgen, vooruit en achteruit', () => {
+  const w = S.rangschik(net, S.rondjes(net, start, 3000, 5000), [], 50)[0], route = S.maakRoute(net, w);
+  assert.ok(Math.abs(route.lengte - w.lengte) < 0.05 * w.lengte);
+  const loop = (lijn) => { let s = null, gedraaid = 0; for (const p of lijn) { s = S.volg(s?.route || route, s, p); if (s.gedraaid) gedraaid++; } return { s, gedraaid }; };
+  const heen = loop(route.lijn);
+  assert.equal(heen.gedraaid, 0);
+  assert.ok(heen.s.gelopen > route.lengte - 40, `${heen.s.gelopen} van ${route.lengte}`);
+  const terug = loop([...route.lijn].reverse());
+  assert.equal(terug.gedraaid, 1);
+  assert.ok(terug.s.gelopen > route.lengte - 40, `${terug.s.gelopen} van ${route.lengte}`);
+  // Halverwege beginnen telt ook als een volledig rondje.
+  const h = Math.floor(route.lijn.length / 2), midden = loop([...route.lijn.slice(h), ...route.lijn.slice(1, h + 1)]);
+  assert.equal(midden.gedraaid, 0);
+  assert.ok(midden.s.gelopen > route.lengte - 40);
+  // Ver van de route verandert je stand niet.
+  const naast = S.volg(heen.s.route, { ...heen.s }, [2.7, 51.2]);
+  assert.ok(naast.meter > 1000 && naast.gelopen === heen.s.gelopen);
+});
+
+test('onderweg: een kruising of een stuk heen en terug laat je voortgang niet verspringen', () => {
+  // Heen over 0-1, uitstapje 1-2-1, en verder 1-0: overal kom je twee keer langs.
+  const w = { knopen: [0, 1, 2, 1, 0], trajecten: [0, 1, 1, 0] }, route = S.maakRoute(klein, w);
+  let s = null, vorig = 0;
+  for (let i = 1; i < route.lijn.length; i++) {
+    for (let f = 0; f <= 1; f += 0.02) {
+      const [a, b] = [route.lijn[i - 1], route.lijn[i]], ruis = (Math.sin(i * 50 + f * 900) * 8) / 111000;
+      s = S.volg(s?.route || route, s, [a[0] + f * (b[0] - a[0]) + ruis, a[1] + f * (b[1] - a[1]) - ruis]);
+      assert.ok(!s.gedraaid && Math.abs(s.gelopen - vorig) < 60, `${vorig} naar ${s.gelopen}`);
+      vorig = s.gelopen;
+    }
+  }
+  assert.ok(vorig > route.lengte - 40);
+  const naast = S.volg(route, { ...s, langs: 500, gelopen: 500, op: true, kwijt: 0 }, [2.6, 51.103]);
+  assert.equal(naast.gelopen, 500); // één verdwaalde meting telt niet
 });

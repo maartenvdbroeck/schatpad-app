@@ -73,6 +73,18 @@
     <p>Wandelnetwerk: Toerisme Vlaanderen en Westtoer, <span id="datum"></span>. Kaart: © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap-bijdragers</a>, <a href="https://overturemaps.org">Overture Maps Foundation</a>.</p>
   </footer>
 </main>
+<section id="onderweg" aria-label="Onderweg" hidden>
+  <p id="owmelding" role="status"></p>
+  <div class="owrij">
+    <span class="bord" id="owbord"></span>
+    <div><strong id="owafstand"></strong><small id="owrest"></small></div>
+    <button type="button" id="owstop">Stop</button>
+  </div>
+  <div class="owrij" id="owcache">
+    <button type="button" id="owcachenaam"></button>
+    <button type="button" id="owgevonden" class="log">Gevonden</button>
+  </div>
+</section>
 <div id="toost" role="status"></div>
 <dialog id="cachevak" class="blad" aria-labelledby="cachekop">
   <div class="venster">
@@ -98,6 +110,10 @@
     <label id="margevak" for="marge" hidden>Zo ver mag een cache van het pad liggen
       <select id="marge"><option value="50">50 meter</option><option value="100" selected>100 meter</option><option value="200">200 meter</option></select>
     </label>
+    <details id="verborgenvak" hidden>
+      <summary id="verborgenkop"></summary>
+      <ol class="schatten" id="verborgen"></ol>
+    </details>
     <details id="logvak" hidden>
       <summary id="logkop"></summary>
       <ol class="schatten" id="log"></ol>
