@@ -65,7 +65,7 @@ const haal = async (pad) => {
 };
 
 let belevingen = [], beleef = null;
-let net, kaart, regio, haltes = [], lijst = [], gekozen = -1, getoond = 6, buitenBereik = null;
+let net, kaart, regio, tramhaltes = [], haltes = [], lijst = [], gekozen = -1, getoond = 6, buitenBereik = null;
 let straten = null, aanloop = null; // aanloop: de wegen vanaf je eigen plek, alleen zolang de app open is
 
 const kleur = (naam) => getComputedStyle(proef(naam)).color;
@@ -330,6 +330,27 @@ function verloop(w) {
     el('p', { className: 'uitleg' }, ...soorten.map((s) => el('span', {}, el('i', { className: s.replace(' ', '-') }), s))));
 }
 
+// ---------- Tram bij de aankomst ----------
+
+/** De halte die te voet het dichtst bij de aankomst ligt. Zolang de straten nog laden, in vogelvlucht. */
+function halteBij(knoop) {
+  const { punt } = net.knopen[knoop], rij = tramhaltes.map((h) => ({ ...h, meter: S.afstand(h.punt, punt), vlucht: true })).sort((a, b) => a.meter - b.meter);
+  if (!straten || !rij.length) return rij[0];
+  return rij.slice(0, 3).map((h) => ({ ...h, meter: S.wegenVanaf(straten, net, h.punt).afstand(knoop), vlucht: false })).sort((a, b) => a.meter - b.meter)[0];
+}
+function tramTerug(w) {
+  const eind = w.knopen.at(-1), regel = el('p', { className: 'tram' });
+  const zet = () => {
+    const h = halteBij(eind);
+    if (!h || !(h.meter < 3000)) return false;
+    regel.replaceChildren('Dichtste tramhalte bij de aankomst: ', el('b', { textContent: h.naam }), h.vlucht ? `, ${ver(h.meter)} in vogelvlucht` : `, ${ver(h.meter)}, ${minuten(h.meter)} te voet`);
+    return true;
+  };
+  if (!zet()) return null;
+  if (!straten) haalStraten().then(() => new Promise((r) => { setTimeout(r, 50); })).then(() => { if (regel.isConnected) zet(); }).catch(() => {});
+  return regel;
+}
+
 // ---------- Plekken langs de wandeling ----------
 
 const PLEK = {
@@ -357,6 +378,7 @@ function tekenPlekken() {
     const plaats = opzij.map(([x, y]) => q.add([x, y])).find((k) => bezet.every((b) => b.distanceTo(k) >= 29));
     if (!plaats) { weg++; continue; }
     bezet.push(plaats);
+    if (plaats.distanceTo(q) > 8) L.polyline([kaart.unproject(q), kaart.unproject(plaats)], { pane: 'ik', weight: 2, color: kleur('inkt'), interactive: false }).addTo(lagen.plekken); // naar de echte plek
     const [een, , meer, pad] = PLEK[soort], [p] = rij, veel = rij.length > 1, naam = veel ? `${rij.length} ${meer}` : een;
     const teken = pad ? el('i') : kijker();
     if (pad) teken.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${pad}"/></svg>`;
@@ -569,6 +591,7 @@ function detail(w) {
     d.append(begin);
   }
   d.append(verloop(w));
+  if (w.knopen[0] !== w.knopen.at(-1)) d.append(...[tramTerug(w)].filter(Boolean));
   if (net.plekken) d.append(...[plekKnop(w)].filter(Boolean));
   d.append(el('ol', { className: 'knooprij', ariaLabel: 'Volg deze knooppunten' }, ...w.knopen.map((i) => net.knopen[i]).map(({ nr: n, eigen }) => (n ? el('li', { className: 'bord', textContent: n }) : eigen !== undefined ? el('li', { className: 'bord eigen', textContent: '◆', title: 'Cache die je toevoegde', ariaLabel: 'toegevoegde cache' }) : el('li', { className: 'bord leeg', title: 'Splitsing zonder nummer', ariaLabel: 'splitsing zonder nummer' })))));
   if (w.knopen.some((i) => net.knopen[i].eigen !== undefined)) d.append(el('p', { className: 'zacht', textContent: 'Een ruit is een cache die je toevoegde. Daar staan geen bordjes: volg de rode lijn over straten en paden.' }));
@@ -636,16 +659,19 @@ function horlogeKnop(w) {
 
 /** Wat je op je horloge vond, komt hier terug als code.tijd,code.tijd. */
 function logVanHorloge(tekst) {
-  const alle = [...staat.caches, ...staat.apart], nieuw = tekst.split(',').map((d) => d.split('.')).flatMap(([code, op]) => {
+  const alle = [...staat.caches, ...staat.apart], vreemd = [];
+  const nieuw = tekst.split(',').map((d) => d.split('.')).flatMap(([code, op]) => {
     const c = alle.find((k) => k.code === code), t = Number(op) * 1000;
+    if (!c && !staat.log[code]) vreemd.push(code);
     return c && !staat.log[code] && t > 1.7e12 && t < Date.now() + 864e5 ? [[code, { naam: c.naam, op: new Date(t).toISOString() }]] : [];
   });
-  if (!nieuw.length) { toost('Alles van je horloge staat al in je logboek.', 6000); return; }
+  const rest = vreemd.length ? ` Niet herkend: ${vreemd.join(', ').slice(0, 80)}. Importeer eerst het bestand met die caches.` : '';
+  if (!nieuw.length) { toost(rest ? rest.trim() : 'Alles van je horloge staat al in je logboek.', rest ? 12000 : 6000); return; }
   Object.assign(staat.log, Object.fromEntries(nieuw));
   const weg = () => { zoek({ inBeeld: false, vorige: huidige() }); bewaar(); toonCaches(); };
   weg();
   noteer('Gelogd vanaf horloge');
-  toost(`${tel(nieuw.length, 'cache', 'caches')} van je horloge in je logboek.`, 12000, () => { for (const [code] of nieuw) delete staat.log[code]; weg(); });
+  toost(`${tel(nieuw.length, 'cache', 'caches')} van je horloge in je logboek.${rest}`, 12000, () => { for (const [code] of nieuw) delete staat.log[code]; weg(); });
 }
 
 function onthoud(w, gedaan) {
@@ -712,7 +738,7 @@ async function naarEigen() {
 }
 
 async function openLink() {
-  const horloge = location.hash.match(/^#(?:horloge$|log=([\w.,]+)$)/);
+  const horloge = location.hash.match(/^#(?:horloge$|log=([\w.,-]+)$)/);
   if (horloge) {
     history.replaceState(history.state, '', location.pathname + location.search);
     if (horloge[1]) { logVanHorloge(horloge[1]); return; }
@@ -1440,6 +1466,7 @@ async function start() {
     return;
   }
   $('datum').textContent = new Date(`${net.datum}T12:00`).toLocaleDateString('nl-BE', { day: 'numeric', month: 'long', year: 'numeric' });
+  tramhaltes = data.haltes.map(([naam, x, y]) => ({ naam, punt: [x, y] }));
   const gezien = new Set();
   for (const [naam, x, y] of data.haltes) {
     const { knoop, meter } = S.dichtsteKnoop(net, [x, y]);

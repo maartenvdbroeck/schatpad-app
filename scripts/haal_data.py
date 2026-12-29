@@ -238,7 +238,12 @@ def main():
     water = overture("base", "water", ["geometry", "subtype", "class"])
     wegen = overture("transportation", "segment", ["geometry", "subtype", "class", "road_surface"])
     plaatsen = overture("divisions", "division", ["geometry", "subtype", "class", "names"])
-    infra = overture("base", "infrastructure", ["geometry", "subtype", "class", "names"])
+    infra = overture("base", "infrastructure", ["geometry", "subtype", "class", "names", "source_tags"])
+
+    def tramhalte(r):  # langs het tramspoor stoppen ook bussen en treinen
+        t = dict(r["source_tags"] or [])
+        return t.get("tram") == "yes" or t.get("railway") in ("platform", "tram_stop")
+
 
     kies = lambda rijen, *kl: [r["g"] for r in rijen if r["class"] in kl]
     bos = kies(land, "forest", "wood")
@@ -251,7 +256,7 @@ def main():
     tramzone = unary_union(tram).buffer(30)
     haltes = {}
     for r in infra:
-        if r["class"] in ("bus_stop", "platform", "stop_position", "railway_halt", "railway_station") and r["names"]:
+        if r["class"] in ("bus_stop", "platform", "stop_position", "railway_halt", "railway_station") and r["names"] and tramhalte(r):
             c = r["g"].centroid
             if tramzone.contains(c):
                 haltes.setdefault(r["names"]["primary"], []).append(c)
