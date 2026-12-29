@@ -248,3 +248,15 @@ test('onderweg: een kruising of een stuk heen en terug laat je voortgang niet ve
   const naast = S.volg(route, { ...s, langs: 500, gelopen: 500, op: true, kwijt: 0 }, [2.6, 51.103]);
   assert.equal(naast.gelopen, 500); // één verdwaalde meting telt niet
 });
+
+test('een wandeling als code komt precies gelijk terug, ook als het netwerk anders geordend is', () => {
+  const ruw = JSON.parse(readFileSync(new URL('../data/netwerk.json', import.meta.url))), n = ruw.knopen.length;
+  const anders = S.maakNetwerk({ ...ruw, knopen: [...ruw.knopen].reverse(), trajecten: ruw.trajecten.map(([a, b, ...r]) => [n - 1 - a, n - 1 - b, ...r]).reverse() });
+  for (const w of [...S.rondjes(net, start, 3000, 8000), ...S.rondjes(net, start, 15000, 16000).slice(0, 50)]) {
+    const code = S.naarCode(net, w), t = S.uitCode(net, code), v = S.uitCode(anders, code);
+    assert.deepEqual(t.trajecten, w.trajecten);
+    assert.equal(v.lengte, w.lengte);
+    assert.equal(S.naarCode(anders, v), code);
+  }
+  for (const fout of ['', 'abc', 'zzzzzzz'.repeat(3), '<script>']) assert.equal(S.uitCode(net, fout), null);
+});

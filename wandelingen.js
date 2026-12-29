@@ -395,6 +395,41 @@ export function rangschik(net, wandelingen, caches, marge, telt = isDoosje, volg
   return [...gekozen, ...rest];
 }
 
+// ---------- Een wandeling als korte code ----------
+
+// Per knoop 7 tekens: de plaats op 0,0001 graad en welk traject erheen liep. Zo blijft een code geldig als het netwerk
+// opnieuw wordt opgehaald en de volgorde van de knopen verandert.
+const alsCode = (n, k) => Math.round(n).toString(36).padStart(k, '0');
+const plekCode = ([x, y]) => alsCode((x - 2) * 1e4, 3) + alsCode((y - 50) * 1e4, 3);
+const tussen = (net, a, b) => net.knopen[a].buren.filter((v) => v.naar === b).map((v) => v.traject).sort((p, q) => net.trajecten[p].lengte - net.trajecten[q].lengte);
+
+/** De code van een wandeling over het netwerk; null als er eigen stukken over straten in zitten. */
+export function naarCode(net, { knopen, trajecten }) {
+  if (knopen.some((i) => net.knopen[i].eigen !== undefined)) return null;
+  return knopen.map((k, i) => plekCode(net.knopen[k].punt) + (i ? tussen(net, knopen[i - 1], k).indexOf(trajecten[i - 1]) : 0)).join('');
+}
+
+/** De wandeling bij een code, of null als ze niet op het netwerk past. */
+export function uitCode(net, code) {
+  if (!/^([0-9a-z]{7}){2,200}$/.test(code)) return null;
+  const knopen = [], trajecten = [];
+  for (const deel of code.match(/.{7}/g)) {
+    const punt = [2 + parseInt(deel.slice(0, 3), 36) / 1e4, 50 + parseInt(deel.slice(3, 6), 36) / 1e4];
+    let { knoop, meter } = dichtsteKnoop(net, punt);
+    if (meter > 25) return null;
+    // Liggen er twee knopen vlak bij elkaar, neem dan die met precies deze plaats.
+    const juist = net.knopen.findIndex((k, i) => k.buren.length && plekCode(k.punt) === deel.slice(0, 6) && (!knopen.length || tussen(net, knopen.at(-1), i).length));
+    if (juist >= 0) knoop = juist;
+    if (knopen.length) {
+      const rij = tussen(net, knopen.at(-1), knoop), t = rij[Number(deel[6])] ?? rij[0];
+      if (t === undefined) return null;
+      trajecten.push(t);
+    }
+    knopen.push(knoop);
+  }
+  return herstel(net, { knopen, trajecten });
+}
+
 // ---------- Onderweg ----------
 
 /** De route om te volgen: de lijn, en hoe ver langs die lijn elk knooppunt ligt. */
@@ -416,7 +451,7 @@ export const keerOm = (r) => ({ ...r, lijn: [...r.lijn].reverse(), knopen: r.kno
 export function volg(route, stand, punt) {
   const { lijn, lengte, rond } = route, kx = 111320 * Math.cos(punt[1] * RAD);
   const stap = (l) => { const d = l - stand.langs; return !rond ? d : d > lengte / 2 ? d - lengte : d < -lengte / 2 ? d + lengte : d; };
-  let beste = null, dichtst = Infinity, l = 0;
+  let beste = null, verderop = null, dichtst = Infinity, terugpunt = null, l = 0;
   const kwijt = stand?.kwijt || 0, los = !stand?.op || kwijt >= 3; // pas na drie metingen ernaast mag je elders op de route verdergaan
   for (let i = 1; i < lijn.length; i++) {
     const ax = (lijn[i - 1][0] - punt[0]) * kx, ay = (lijn[i - 1][1] - punt[1]) * MY;
@@ -424,20 +459,33 @@ export function volg(route, stand, punt) {
     const d = Math.hypot(dx, dy), f = d ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / (d * d))) : 0;
     const meter = Math.hypot(ax + f * dx, ay + f * dy), langs = l + f * d;
     l += d;
-    dichtst = Math.min(dichtst, meter);
+    if (meter < dichtst) { dichtst = meter; terugpunt = [lijn[i - 1][0] + f * (lijn[i][0] - lijn[i - 1][0]), lijn[i - 1][1] + f * (lijn[i][1] - lijn[i - 1][1])]; }
     // Waar de route twee keer langs dezelfde plek komt, telt het stuk dat aansluit op waar je was; vooruit gaat voor.
     const s = stand?.op ? stap(langs) : langs, straf = Math.min(60, Math.abs(s) * (stand?.op && s < 0 ? 0.06 : 0.02));
+    // Hetzelfde pad, maar dan het stuk terug: daar ben je als je net voor het keerpunt omdraaide.
+    if (stand?.op && s > 20 && s < 500 && meter <= 50 && (!verderop || meter < verderop.meter - 5)) verderop = { meter, langs };
     if (!los && Math.abs(s) > 150) continue;
     if (!beste || meter + straf < beste.score) beste = { score: meter + straf, meter, langs };
   }
   const { langs } = beste || stand, op = !!beste && beste.meter <= 50, meter = op ? beste.meter : dichtst;
-  if (!op || !stand?.op) return { route, meter, kwijt: op ? 0 : kwijt + 1, langs: op ? langs : stand?.langs ?? 0, op: stand?.op || op, gelopen: stand?.gelopen ?? (rond ? 0 : langs), top: stand?.top ?? 0 };
+  if (!op || !stand?.op) return { route, meter, terugpunt, kwijt: op ? 0 : kwijt + 1, langs: op ? langs : stand?.langs ?? 0, op: stand?.op || op, gelopen: stand?.gelopen ?? (rond ? 0 : langs), top: stand?.top ?? 0 };
   const gelopen = stand.gelopen + stap(langs), top = Math.max(stand.top, gelopen);
-  if (rond && gelopen < top - 80 + Math.min(40, 40 - Math.min(40, top))) { // je loopt de andere kant op
-    const nieuw = top < 40 ? -gelopen : lengte - gelopen;
+  const terug = top - gelopen, begin = top < 60;
+  if (terug > 60 && verderop && verderop.meter <= meter + 15 && stap(verderop.langs) >= terug) {
+    const nieuw = stand.gelopen + stap(verderop.langs);
+    return { route, meter, langs: verderop.langs, op: true, gelopen: nieuw, top: Math.max(top, nieuw) };
+  }
+  if (rond && terug > (begin ? 80 : 150)) { // je loopt echt de andere kant op
+    const nieuw = begin ? -gelopen : lengte - gelopen;
     return { route: keerOm(route), meter, langs: lengte - langs, op: true, gelopen: nieuw, top: nieuw, gedraaid: true };
   }
   return { route, meter, langs, op: true, gelopen, top };
+}
+
+/** De richting van het ene naar het andere punt: graden met de klok mee vanaf het noorden, en in woorden. */
+export function richting([x1, y1], [x2, y2]) {
+  const graden = (Math.atan2((x2 - x1) * Math.cos(y1 * RAD), y2 - y1) / RAD + 360) % 360;
+  return { graden, woord: ['noorden', 'noordoosten', 'oosten', 'zuidoosten', 'zuiden', 'zuidwesten', 'westen', 'noordwesten'][Math.round(graden / 45) % 8] };
 }
 
 /** Hoeveel meter langs de route tot een punt dat verderop ligt; negatief als je er voorbij bent. */
