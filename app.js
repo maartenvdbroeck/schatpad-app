@@ -26,8 +26,7 @@ function bewaar() {
   const goed = schrijf(OPSLAG, rest);
   if (cachesBewaard === caches) return goed;
   if (schrijf(`${OPSLAG}-caches`, [...caches, ...apart])) { cachesBewaard = caches; return goed; }
-  // Te weinig plaats: de uitleg van gewone caches kan het best gemist worden.
-  localStorage.removeItem(`${OPSLAG}-caches`);
+  // Te weinig plaats: de uitleg van gewone caches kan het best gemist worden. Lukt ook dat niet, dan blijven je vorige caches bewaard.
   const kaal = (c) => (c.soort === 'doosje' ? { ...c, uitleg: undefined, teGroot: true } : c);
   staat.caches = caches.map(kaal);
   staat.apart = apart.map(kaal);
@@ -586,7 +585,7 @@ function zoek({ inBeeld = true, vorige = null } = {}) {
   if (!goed) noteer('Bewaren in de browser mislukt');
   noteer(`Zoeken: ${staat.soort === 'ab' ? 'van A naar B' : 'rondje'}, ${staat.km} km, tot ${staat.marge} m van het pad, ${lijst.length} gevonden`);
   vulPunten();
-  toonCaches(!goed && staat.caches.length ? 'De caches staan op de kaart, maar je browser kan ze niet bewaren.' : '');
+  toonCaches(!goed && staat.caches.length ? `De caches staan op de kaart, maar je browser heeft te weinig plaats om ze te bewaren. ${lees(`${OPSLAG}-caches`)?.length ? 'Na herladen zie je je vorige caches weer.' : 'Na herladen zijn ze weg.'}` : '');
   toonLijst();
   toonBelevingen();
   tekenRoute(inBeeld);
@@ -1002,7 +1001,7 @@ function herteken(knop, c) {
   lijst = lijst.map((oud) => nieuw.find((n) => n.trajecten.join() === oud.trajecten.join())); // zelfde volgorde houden
   gekozen = w ? lijst.findIndex((n) => n.trajecten.join() === w.trajecten.join()) : -1;
   const goed = bewaar();
-  toonCaches(goed ? '' : 'Bewaren lukt niet in deze browser. Je logboek verdwijnt als je de pagina sluit.');
+  toonCaches(goed ? '' : 'Bewaren lukt niet, want je browser heeft te weinig plaats. Wat je net wijzigde, kan verdwijnen als je de pagina sluit.');
   toonLijst(); toonBelevingen(); tekenRoute(false);
   if (onderweg) toonOnderweg();
   if ($('cachevenster').open) toonCache(c);
