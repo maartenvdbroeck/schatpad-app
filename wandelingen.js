@@ -119,7 +119,8 @@ export function routesVan(net, w) {
   return [...meter].filter(([r, m]) => net.routes[r].naam && m >= w.lengte / 4).sort((p, q) => q[1] - p[1]).map(([r]) => net.routes[r]);
 }
 
-export function dichtsteKnoop(net, punt, mag = () => true) {
+/** De dichtste knoop. Gewone paden tellen alleen mee als je er zelf om vraagt. */
+export function dichtsteKnoop(net, punt, mag = (k) => !k.straat) {
   let beste = -1, d = Infinity;
   net.knopen.forEach((k, i) => {
     if (!k.buren.length || !mag(k)) return;
@@ -285,7 +286,7 @@ export function rondjes(net, start, min, max, straal = 1000) {
   if (net.knopen[start].straat) return overPaden(net, start, start, min, max);
   const uit = new Map();
   const dichtbij = net.knopen
-    .map((k, i) => ({ i, d: k.buren.length > 1 ? afstand(k.punt, net.knopen[start].punt) : Infinity }))
+    .map((k, i) => ({ i, d: k.buren.length > 1 && !k.straat ? afstand(k.punt, net.knopen[start].punt) : Infinity }))
     .filter((k) => k.d <= straal)
     .sort((a, b) => a.d - b.d);
   // Lange rondjes zijn er heel veel; dan delen de beginpunten de rekentijd.
@@ -694,7 +695,7 @@ export function rangschik(net, wandelingen, caches, marge, telt = isDoosje, volg
     const langs = [...new Set(w.trajecten.flatMap((t) => perTraject[t]))];
     return { ...w, caches: langs.filter((i) => telt(caches[i])), extra: langs.filter((i) => !telt(caches[i])) };
   });
-  const kortst = Math.min(...rij.map((w) => w.aanloop ?? 0)), ver = (w) => Math.floor(((w.aanloop ?? 0) - kortst) / 250);
+  const kortst = rij.reduce((m, w) => Math.min(m, w.aanloop ?? 0), Infinity), ver = (w) => Math.floor(((w.aanloop ?? 0) - kortst) / 250);
   const mooi = (w) => Math.round((w.natuur + w.onverhard) / 20); // kleine verschillen tellen niet, dan gaan caches voor
   const saai = (p, q) => vooralHeenWeer(net, p) - vooralHeenWeer(net, q);
   rij.sort((p, q) => ver(p) - ver(q) || (volgorde === 'natuur' && (saai(p, q) || mooi(q) - mooi(p))) || q.caches.length - p.caches.length || saai(p, q) || q.extra.length - p.extra.length || (q.natuur + q.onverhard) - (p.natuur + p.onverhard) || p.lengte - q.lengte);
@@ -804,14 +805,78 @@ const tussen = (net, a, b) => net.knopen[a].buren.filter((v) => v.naar === b).ma
 /** De code van een wandeling over het netwerk; null als er eigen stukken over straten in zitten. */
 export function naarCode(net, { knopen, trajecten }) {
   if (knopen.some((i) => net.knopen[i].eigen !== undefined)) return null;
+  if (net.knopen[knopen[0]].straat) return padCode(net, { knopen, trajecten });
   const punten = knopen.map((k) => net.knopen[k].punt), thuis = punten.every((p) => past(p, HOEK));
   const hoek = thuis ? HOEK : [0, 1].map((a) => Math.floor(Math.min(...punten.map((p) => p[a]))) - 1);
   return (thuis ? '' : `g${alsCode(hoek[0] + 181, 2)}${alsCode(hoek[1] + 91, 2)}`)
     + punten.map((p, i) => plekCode(p, hoek) + (i ? tussen(net, knopen[i - 1], knopen[i]).indexOf(trajecten[i - 1]) : 0)).join('');
 }
 
+// Over gewone paden liggen de splitsingen te dicht bijeen en hangen ze af van welk stuk kaart geladen is. Daar bewaart de
+// code de lijn zelf: p, natuur en onverhard in procent, en dan de punten. Zo hoeft er ook niets geladen te worden.
+const TEKENS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
+const schrijfGetal = (n) => { let v = n < 0 ? -2 * n - 1 : 2 * n, uit = ''; do { const r = v % 32; v = Math.floor(v / 32); uit += TEKENS[r + (v ? 32 : 0)]; } while (v); return uit; };
+
+/** Laat punten weg die hoogstens 2 meter naast de rechte tussen hun buren liggen. */
+function dunUit(lijn) {
+  if (lijn.length < 3) return lijn;
+  let ver = 2, waar = 0;
+  for (let i = 1; i < lijn.length - 1; i++) { const { meter } = totLijn(lijn[i], [lijn[0], lijn.at(-1)]); if (meter > ver) { ver = meter; waar = i; } }
+  return waar ? [...dunUit(lijn.slice(0, waar + 1)).slice(0, -1), ...dunUit(lijn.slice(waar))] : [lijn[0], lijn.at(-1)];
+}
+function padCode(net, { knopen, trajecten }) {
+  // Per stuk uitgedund, zodat dezelfde wandeling met een ander begin dezelfde punten houdt.
+  const punten = trajecten.flatMap((t, i) => { const { a, lijn, vast } = net.trajecten[t], dun = vast ? lijn : dunUit(lijn), deel = a === knopen[i] ? dun : [...dun].reverse(); return i ? deel.slice(1) : deel; });
+  const stukken = trajecten.map((t) => net.trajecten[t]), totaal = stukken.reduce((s, t) => s + t.lengte, 0), deel = (veld) => Math.round(stukken.reduce((s, t) => s + t[veld] * t.lengte, 0) / totaal);
+  let x = 0, y = 0;
+  return `p${deel('natuur')}.${deel('onverhard')}.${punten.map((p) => { const a = Math.round(p[0] * 1e5), b = Math.round(p[1] * 1e5), uit = schrijfGetal(a - x) + schrijfGetal(b - y); x = a; y = b; return uit; }).join('')}`;
+}
+function leesPad(code) {
+  const m = /^p(\d{1,3})\.(\d{1,3})\.([\w-]{4,20000})$/.exec(code);
+  if (!m) return null;
+  const getallen = [], punten = [];
+  let v = 0, macht = 1, x = 0, y = 0;
+  for (const t of m[3]) { const n = TEKENS.indexOf(t); v += (n % 32) * macht; if (n >= 32) macht *= 32; else { getallen.push(v % 2 ? -(v + 1) / 2 : v / 2); v = 0; macht = 1; } }
+  for (let i = 0; i + 1 < getallen.length; i += 2) { x += getallen[i]; y += getallen[i + 1]; if (Math.abs(x) > 18e6 || Math.abs(y) > 9e6) return null; punten.push([x / 1e5, y / 1e5]); }
+  return punten.length > 1 ? { natuur: Number(m[1]), onverhard: Number(m[2]), punten } : null;
+}
+/** Zet de lijn uit een code in het netwerk, los van de rest, met om de 60 meter een knoop. */
+function uitPad(net, code) {
+  net.opPad ??= new Map();
+  if (net.opPad.has(code)) return net.opPad.get(code);
+  const pad = leesPad(code);
+  if (!pad) return null;
+  const { punten, natuur, onverhard } = pad, rond = plaats(punten[0]) === plaats(punten.at(-1));
+  const nieuw = (punt) => net.knopen.push({ punt, nr: 0, buren: [], straat: true, vast: true }) - 1;
+  const knopen = [nieuw(punten[0])], trajecten = [];
+  let lijn = [punten[0]], lengte = 0;
+  for (let i = 1; i < punten.length; i++) {
+    lengte += afstand(punten[i - 1], punten[i]); lijn.push(punten[i]);
+    const eind = i === punten.length - 1;
+    if (!eind && lengte < 60) continue;
+    const a = knopen.at(-1), b = eind && rond ? knopen[0] : nieuw(punten[i]);
+    const t = net.trajecten.push({ a, b, lengte, natuur, onverhard, druk: 0, lijn, hoogte: null, uitzicht: [], straat: true, vast: true }) - 1;
+    net.knopen[a].buren.push({ naar: b, traject: t }); net.knopen[b].buren.push({ naar: a, traject: t });
+    knopen.push(b); trajecten.push(t); lijn = [punten[i]]; lengte = 0;
+  }
+  const w = { knopen, trajecten };
+  net.opPad.set(code, w);
+  return w;
+}
+/** Hetzelfde voor dezelfde wandeling over paden, waar ze ook begint. Null voor een andere soort code. */
+export function padSleutel(code) {
+  const pad = code?.[0] === 'p' && leesPad(code);
+  if (!pad) return null;
+  let p = pad.punten.map(plaats);
+  if (p[0] !== p.at(-1)) return p.join();
+  p = p.slice(0, -1);
+  const laagst = p.reduce((m, q) => (q < m ? q : m));
+  return p.flatMap((q, i) => (q === laagst ? [[...p.slice(i), ...p.slice(0, i)].join()] : [])).sort()[0];
+}
+
 /** De plaatsen waar een code langs komt, als [lon, lat]; null als het geen code is. */
 export function plaatsenVan(code) {
+  if (code[0] === 'p' && code.includes('.')) return leesPad(code)?.punten || null;
   const g = /^g([0-9a-z]{2})([0-9a-z]{2})((?:[0-9a-z]{7}){2,400})$/.exec(code);
   if (!g && !/^([0-9a-z]{7}){2,400}$/.test(code)) return null;
   const [w, z] = g ? [parseInt(g[1], 36) - 181, parseInt(g[2], 36) - 91] : HOEK;
@@ -820,6 +885,7 @@ export function plaatsenVan(code) {
 
 /** De wandeling bij een code, of null als ze niet op het netwerk past. */
 export function uitCode(net, code) {
+  if (code[0] === 'p' && code.includes('.')) { const w = uitPad(net, code); return w && herstel(net, w); }
   const punten = plaatsenVan(code), knopen = [], trajecten = [];
   if (!punten) return null;
   const naam = ([x, y]) => `${Math.round(x * 1e4)} ${Math.round(y * 1e4)}`;

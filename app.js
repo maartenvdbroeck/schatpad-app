@@ -24,7 +24,7 @@ function bewaard() {
 let cachesBewaard = null, uitlegBewaard = lees(OPSLAG)?.overgeslagen; // die uitleg hoort bij de bewaarde caches
 function bewaar() {
   const { caches, apart, ...rest } = staat;
-  for (const id of ['van', 'naar']) rest[id] = net && Number.isInteger(staat[id]) ? net.knopen[staat[id]].punt : start0[id]; // nummers gelden maar zolang de app open is
+  for (const id of ['van', 'naar']) rest[id] = Number.isInteger(staat[id]) ? [...net.knopen[staat[id]].punt, ...(net.knopen[staat[id]].straat ? [1] : [])] : start0[id]; // nummers gelden maar zolang de app open is
   rest.op = Date.now();
   const goed = schrijf(OPSLAG, rest);
   if (cachesBewaard === caches) return goed;
@@ -63,6 +63,7 @@ function filter() {
 filter();
 cachesBewaard = nietOplosbaar ? null : staat.caches;
 
+performance.setResourceTimingBufferSize?.(1500); // voor bewaarEerste
 const haal = async (pad) => {
   const r = await fetch(pad);
   if (!r.ok) throw new Error(`${pad}: ${r.status}`);
@@ -84,7 +85,7 @@ function proef(naam) {
 // ---------- Kaart ----------
 
 const lagen = {}, plaatsen = new Map();
-const NAAM = { city: [0, 6], town: [1, 9], suburb: [3, 13], village: [2, 12], hamlet: [4, 14] }; // rang, en vanaf welk zoomniveau
+const NAAM = { city: [0, 6], quarter: [4, 14], town: [1, 9], suburb: [3, 13], village: [2, 12], hamlet: [4, 14] }; // rang, en vanaf welk zoomniveau
 let kleuren = new Map();
 const Grond = L.GridLayer.extend({
   createTile({ x, y, z }, klaar) {
@@ -253,7 +254,7 @@ async function maakPaden(punt, ruim = false) {
     tekenNet();
     noteer('Netwerk van paden gemaakt');
   }
-  const { knoop, meter } = S.dichtsteKnoop(net, punt, (k) => k.straat && k.buren.length > 2);
+  const { knoop, meter } = S.dichtsteKnoop(net, punt, (k) => k.straat && !k.vast && k.buren.length > 2);
   const [min, max] = staat.km.split('-').map((k) => k * 1000);
   if (knoop >= 0 && meter < 1500 && (staat.soort === 'ab' || S.rondjes(net, knoop, min, max).length)) return knoop;
   return ruim ? null : maakPaden(punt, true); // weinig paden: verder kijken
@@ -363,7 +364,8 @@ function tekenSchatten() {
 
 /** Toevoegingen met plaatsen in plaats van nummers, om te bewaren; en terug. */
 const viaUit = (via) => via.map((v) => (v.knoop === undefined ? v : { bij: net.knopen[v.knoop].punt, op: v.op }));
-const viaIn = (via) => (via || []).flatMap((v) => { if (!v.bij) return v.knoop === undefined ? [v] : []; const { knoop, meter } = S.dichtsteKnoop(net, v.bij); return meter < 25 ? [{ knoop, op: v.op }] : []; });
+// Over gewone paden liggen de knopen na het openen anders, dus krijgt elke cache daar opnieuw de beste plek.
+const viaIn = (via, code = '') => (via || []).map((v) => (S.padSleutel(code) ? { ...v, op: undefined } : v)).flatMap((v) => { if (!v.bij) return v.knoop === undefined ? [v] : []; const { knoop, meter } = S.dichtsteKnoop(net, v.bij); return meter < 25 ? [{ knoop, op: v.op }] : []; });
 
 // ---------- Keuzes ----------
 
@@ -775,6 +777,7 @@ function zoek({ inBeeld = true, vorige = null } = {}) {
   if (staat.soort === 'ab' && staat.van !== null && staat.naar !== null) ({ wandelingen: gevonden, buitenBereik } = S.vanNaar(net, staat.van, staat.naar, min, max));
   vorige &&= S.herstel(net, vorige);
   if (vorige) vorige.naarStart = staat.soort === 'ab' ? 0 : Math.round(S.afstand(net.knopen[staat.van].punt, net.knopen[vorige.knopen[0]].punt));
+  if (vorige && net.knopen[vorige.knopen[0]].straat && !vorige.via) { const s = sleutelVan(S.naarCode(net, vorige)); gevonden = gevonden.filter((w) => !net.knopen[w.knopen[0]].straat || sleutelVan(S.naarCode(net, w)) !== s); }
   if (vorige && !gevonden.some((w) => w.sleutel === vorige.sleutel)) gevonden.push(vorige);
   if (aanloop) gevonden = gevonden.map((w) => S.metAanloop(aanloop.wegen, w)).filter((w) => w.aanloop < Infinity || w.sleutel === vorige?.sleutel);
   lijst = S.rangschik(net, gevonden, staat.caches, staat.marge, (c) => S.isDoosje(c) && !staat.log[c.code], staat.volgorde);
@@ -818,7 +821,7 @@ function toonLijst() {
   $('lijstkop').textContent = kop();
   $('terugnaar').hidden = !staat.terugNaar;
   $('nogstart').hidden = staat.van !== null;
-  $('overpaden').hidden = !(staat.van !== null && !lijst.length && staat.soort === 'rondje' && !net.knopen[staat.van].straat);
+  $('overpaden').hidden = !(staat.van !== null && !lijst.length && staat.soort === 'rondje');
   const gedaan = new Map(staat.wandelingen.filter((b) => b.gedaan.length).map((b) => [sleutelVan(b.code), b]));
   $('lijst').replaceChildren(...lijst.slice(0, getoond).map((w, i) => {
     const hoogte = S.profiel(net, w);
@@ -833,7 +836,7 @@ function toonLijst() {
     const routes = S.routesVan(net, w).slice(0, 2).map((r) => r.naam);
     if (routes.length) knop.append(el('small', { textContent: `Over ${routes.join(' en ')}` }));
     if (w.via?.length) knop.append(el('small', { textContent: 'Door jou uitgebreid' }));
-    const eerder = gedaan.size && gedaan.get(w.via?.length ? sleutelVan(netCode(w)) : [...w.trajecten].sort((a, b) => a - b).join('-'));
+    const eerder = gedaan.size && gedaan.get(w.via?.length || net.knopen[w.knopen[0]].straat ? sleutelVan(netCode(w)) : [...w.trajecten].sort((a, b) => a - b).join('-'));
     if (eerder) knop.append(el('small', { className: 'gedaan', textContent: `✓ ${wanneer(eerder)}` }));
     if (staat.caches.length) knop.append(el('span', { className: 'aantal' }, el('b', { textContent: w.caches.length }), w.caches.length === 1 ? 'cache' : 'caches'));
     const extra = telExtra(w.extra.map((n) => staat.caches[n]));
@@ -915,7 +918,7 @@ const wandelNaam = (w) => korteNaam(w.knopen) || S.routesVan(net, w)[0]?.naam ||
 /** De code van een wandeling zonder de caches die je toevoegde. */
 const netCode = (w) => S.naarCode(net, w.via?.length ? S.metVia(net, straten, w.basis, w.via.filter((v) => v.code === undefined), () => 0) || w.basis : w);
 /** Herkent dezelfde wandeling, ook in de andere richting of met een ander begin. */
-const sleutelVan = (code) => { const w = code && S.uitCode(net, code); return w && [...w.trajecten].sort((a, b) => a - b).join('-'); };
+const sleutelVan = (code) => { const pad = S.padSleutel(code); if (pad) return pad; const w = code && S.uitCode(net, code); return w && [...w.trajecten].sort((a, b) => a - b).join('-'); };
 const bewaardeVan = (w) => { const sleutel = sleutelVan(netCode(w)); return sleutel && staat.wandelingen.find((b) => sleutelVan(b.code) === sleutel); };
 
 function deelKnop(w) {
@@ -1012,6 +1015,7 @@ function toonMijn() {
 async function vindCode(code) {
   const punten = S.plaatsenVan(code);
   if (!punten) return null;
+  if (S.padSleutel(code)) return S.uitCode(net, code); // de lijn zit in de code zelf
   const midden = omhels(punten), m = [(midden[0] + midden[2]) / 2, (midden[1] + midden[3]) / 2];
   await laad(omhels(punten, 1000)).catch(() => {});
   const w = S.uitCode(net, code);
@@ -1024,7 +1028,7 @@ async function vindCode(code) {
 async function openCode(code, via = []) {
   let w = await vindCode(code).catch(() => null);
   if (!w) { toost('Deze wandeling past niet op het wandelnetwerk van Schatpad.', 8000); noteer('Wandeling openen mislukt'); return false; }
-  via = viaIn(via);
+  via = viaIn(via, code);
   if (via.length) try { await haalStraten(viaPunten(via), w); w = S.metVia(net, straten, w, via, verlies()) || w; } catch { /* dan zonder je caches */ }
   staat.soort = w.knopen[0] === w.knopen.at(-1) ? 'rondje' : 'ab';
   staat.van = w.knopen[0];
@@ -1053,7 +1057,7 @@ async function openLink() {
     toost('Je horloge is gekoppeld. In een open wandeling staat nu Naar horloge.', 10000);
     return;
   }
-  const code = location.hash.match(/^#w=([0-9a-z]+)$/)?.[1];
+  const code = location.hash.match(/^#w=([\w.-]+)$/)?.[1];
   if (!code) return;
   if (onderweg) { toost('Stop eerst je wandeling om de gedeelde wandeling te openen.', 8000); return; }
   history.replaceState(history.state, '', location.pathname + location.search);
@@ -1908,8 +1912,9 @@ async function start() {
   // Welke knoop je de vorige keer koos, of het pad als daar geen bewegwijzerde route lag.
   for (const id of ['van', 'naar']) {
     if (!Array.isArray(start0[id])) continue;
-    let { knoop, meter } = S.dichtsteKnoop(net, start0[id]);
-    if (id === 'van' && !(meter < 500)) { await maakPaden(start0[id]).catch(() => null); ({ knoop, meter } = S.dichtsteKnoop(net, start0[id])); }
+    const pad = !!start0[id][2];
+    if (pad && id === 'van') await maakPaden(start0[id]).catch(() => null);
+    const { knoop, meter } = S.dichtsteKnoop(net, start0[id], (k) => !!k.straat === pad);
     staat[id] = meter < 500 ? knoop : null;
   }
   const plek = lees(EIGENPLEK, sessionStorage); // na herladen, zolang de app niet gesloten was
@@ -1922,10 +1927,14 @@ async function start() {
   if (nietOplosbaar) toost(`${nietOplosbaar === 1 ? 'Eén Mystery is' : `${nietOplosbaar} Mystery's zijn`} van de kaart gehaald: die vragen een puzzel of voorkennis.`, 12000);
   const keuze = lees(KEUZE);
   let vorige = keuze?.code ? await vindCode(keuze.code).catch(() => null) : null;
+  const eind = vorige && [vorige.knopen[0], vorige.knopen.at(-1)], vast = vorige && net.knopen[eind[0]].vast;
+  if (vast && (staat.soort === 'ab') === (eind[0] !== eind[1])) { // over paden: de knopen van de bewaarde lijn zelf
+    if (staat.soort === 'ab') { if (Array.isArray(start0.naar) && S.afstand(start0.naar, net.knopen[eind[1]].punt) < 25) [staat.van, staat.naar] = eind; } else staat.van ??= eind[0];
+  }
   const past = vorige && staat.van !== null && (staat.soort === 'ab' ? vorige.knopen[0] === staat.van && vorige.knopen.at(-1) === staat.naar : vorige.knopen[0] === vorige.knopen.at(-1));
   if (past && keuze.via?.length) {
     try {
-      const via = viaIn(keuze.via);
+      const via = viaIn(keuze.via, keuze.code);
       if (viaPunten(via).length) await haalStraten(viaPunten(via), vorige);
       vorige = S.metVia(net, straten, vorige, via, verlies()) || vorige;
     } catch { /* dan het voorstel zonder je toevoegingen */ }
@@ -1944,6 +1953,7 @@ const OVERZICHT = [4.7, 50.8]; // waar de kaart opent zolang Schatpad niet weet 
 /** Mag Schatpad je locatie gebruiken en ben je ergens anders dan de vorige keer, dan begint het waar je nu bent. */
 async function naarOmgeving() {
   const oud = staat.van === null ? null : net.knopen[staat.van].punt;
+  if (!oud && start0.van !== null) return; // je start van de vorige keer kon nu niet laden; die blijft staan
   try {
     if ((await navigator.permissions.query({ name: 'geolocation' })).state !== 'granted') return;
     if (oud && Date.now() - (start0.op || 0) < 6 * 3600e3) return; // je was net nog bezig
@@ -1959,14 +1969,14 @@ async function naarOmgeving() {
 /** Tot versie .25 bewaarde Schatpad nummers van het netwerk aan de Westkust. Die worden één keer omgezet naar plaatsen. */
 async function vanOudeVersie() {
   const keuze = lees(KEUZE);
-  if (!Number.isInteger(start0.van) && !Array.isArray(keuze?.knopen)) return;
+  if (!Number.isInteger(start0.van) && !Number.isInteger(start0.naar) && !Array.isArray(keuze?.knopen)) return;
   try {
     const oud = S.maakNetwerk(await haal('data/netwerk.json'));
-    for (const id of ['van', 'naar']) start0[id] = oud.knopen[start0[id]]?.punt ?? null;
+    for (const id of ['van', 'naar']) if (Number.isInteger(start0[id])) start0[id] = oud.knopen[start0[id]]?.punt ?? null;
     if (Array.isArray(keuze?.knopen)) schrijf(KEUZE, { code: S.naarCode(oud, keuze), via: (keuze.via || []).map((v) => (v.knoop === undefined ? v : { bij: oud.knopen[v.knoop]?.punt, op: v.op })) });
     const terugNaar = staat.terugNaar;
     if (terugNaar?.via) terugNaar.via = terugNaar.via.map((v) => (v.knoop === undefined ? v : { bij: oud.knopen[v.knoop]?.punt, op: v.op }));
-  } catch { start0.van = null; start0.naar = null; }
+  } catch { /* geen internet: de oude nummers blijven bewaard tot het omzetten wel lukt */ }
 }
 
 // ---------- Als app op je telefoon ----------
@@ -1977,10 +1987,21 @@ if (alsApp) {
   document.head.append(el('link', { rel: 'manifest', href: 'manifest.webmanifest' }));
   const had = !!navigator.serviceWorker.controller;
   navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!had) bewaarEerste();
     if (had) toost('Er is een nieuwe versie van Schatpad.', 20000, () => location.reload(), 'Nu openen');
   });
   document.addEventListener('visibilitychange', () => { if (!document.hidden) navigator.serviceWorker.getRegistration().then((r) => r?.update()).catch(() => {}); });
   navigator.serviceWorker.register('sw.js').catch((e) => noteer(`FOUT bij installeren: ${e.message}`));
+}
+
+/** Wat bij het allereerste bezoek al geladen was voor sw.js meeluisterde, wordt nog eens gevraagd. Zo staat het op je toestel. */
+function bewaarEerste() {
+  const nu = performance.now();
+  const kijk = new PerformanceObserver((rij) => {
+    for (const { name, startTime } of rij.getEntries()) if (startTime < nu && (name.includes('/gebieden/') || name.startsWith('https://tiles.openfreemap.org/'))) fetch(name).catch(() => {});
+  });
+  kijk.observe({ type: 'resource', buffered: true });
+  setTimeout(() => kijk.disconnect(), 60000);
 }
 
 async function ontvangGedeeld() {

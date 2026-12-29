@@ -137,7 +137,7 @@ export function teken(ctx, lagen, zoom, [schaal, dx, dy], kleur) {
 
 /** Steden en dorpen uit een tegel, als { naam, punt, soort, rang }. */
 export function plaatsnamen(lagen, z, x, y) {
-  return (lagen.place?.delen || []).filter((d) => d.soort === 1 && /^(city|town|village|hamlet|suburb)$/.test(d.class)).map((d) => ({
+  return (lagen.place?.delen || []).filter((d) => d.soort === 1 && /^(city|town|village|hamlet|suburb|quarter)$/.test(d.class)).map((d) => ({
     naam: d['name:nl'] || d['name:latin'] || d.name, soort: d.class, rang: d.rank || 99, punt: naarPunt(z, x + d.lijnen[0][0][0] / lagen.place.omvang, y + d.lijnen[0][0][1] / lagen.place.omvang),
   })).filter((p) => p.naam);
 }
