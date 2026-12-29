@@ -220,12 +220,12 @@ function knip(lijn, van, tot) {
   return van < tot ? uit : uit.reverse();
 }
 
-/** Alle wandelwegen vanaf `punt`: per knoop van het wandelnetwerk hoe ver het is, en de lijn ernaartoe. */
-export function wegenVanaf(straten, net, punt) {
+/** Alle wandelwegen vanaf `punt`: per knoop van het wandelnetwerk hoe ver het is, en de lijn ernaartoe. Met `tot` zoekt het niet verder dan zoveel meter. */
+export function wegenVanaf(straten, net, punt, tot = Infinity) {
   const { randen, buren } = straten, lengte = (r) => (r.echt ??= r.lijn.slice(1).reduce((s, p, i) => s + afstand(r.lijn[i], p), 0));
   const begin = opStraat(straten, punt), eerste = randen[begin.rand];
   straten.knopen ??= net.knopen.map((k) => opStraat(straten, k.punt));
-  const kost = new Float64Array(buren.length).fill(Infinity), meters = new Float64Array(buren.length), via = [];
+  const kost = new Float64Array(buren.length).fill(Infinity), meters = new Float64Array(buren.length).fill(Infinity), via = [];
   const hoop = [];
   const duw = (k, u) => { let i = hoop.push([k, u]) - 1; while (i) { const o = (i - 1) >> 1; if (hoop[o][0] <= hoop[i][0]) break; [hoop[o], hoop[i]] = [hoop[i], hoop[o]]; i = o; } };
   const trek = () => {
@@ -247,6 +247,7 @@ export function wegenVanaf(straten, net, punt) {
   zet(eerste.b, (lengte(eerste) - begin.langs) * eerste.zwaar, lengte(eerste) - begin.langs, null);
   while (hoop.length) {
     const [k, u] = trek();
+    if (k > tot) break;
     if (k > kost[u]) continue;
     for (const i of buren[u]) {
       const r = randen[i];
@@ -375,6 +376,75 @@ export function metVia(net, straten, basis, via, verlies = () => 0) {
   } catch { return null; }
   return herstel(net, { ...w, via, basis: { knopen: basis.knopen, trajecten: basis.trajecten } });
 }
+
+/** Waar je in een rij punten hetzelfde stuk minstens drie keer loopt, in meter. */
+export function drieKeer(lijn) {
+  const vak = new Map(), stap = 10, [, y0] = lijn[0], kx = 111320 * Math.cos(y0 * RAD), punten = [];
+  let l = 0, volgende = 0;
+  for (let i = 1; i < lijn.length; i++) {
+    const [p, q] = [lijn[i - 1], lijn[i]], d = afstand(p, q);
+    for (; volgende <= l + d; volgende += stap) { const f = d ? (volgende - l) / d : 0; punten.push([(p[0] + f * (q[0] - p[0])) * kx, (p[1] + f * (q[1] - p[1])) * MY, volgende]); }
+    l += d;
+  }
+  const naam = (x, y) => `${Math.floor(x / 12)} ${Math.floor(y / 12)}`;
+  for (const p of punten) { const n = naam(p[0], p[1]); vak.has(n) ? vak.get(n).push(p) : vak.set(n, [p]); }
+  let uit = 0;
+  for (const [x, y] of punten) {
+    const dichtbij = [-12, 0, 12].flatMap((a) => [-12, 0, 12].flatMap((b) => vak.get(naam(x + a, y + b)) || [])).filter((p) => Math.hypot(p[0] - x, p[1] - y) < 7).map((p) => p[2]).sort((a, b) => a - b);
+    if (dichtbij.reduce((n, m, i) => n + (i && m - dichtbij[i - 1] > 2 * stap ? 1 : 0), 1) >= 3) uit += stap;
+  }
+  return uit;
+}
+
+const PER_CACHE = 400; // een cache is hoogstens zoveel extra meter waard
+
+/**
+ * Welke caches (`mag`) dicht bij de wandeling je kunt meenemen zonder dat ze langer wordt dan `max` meter.
+ * Kiest telkens de omweg met de meeste caches per extra meter. Geeft de nieuwe `via`, of null als er niets past.
+ */
+export function meerCaches(net, straten, w, caches, { max, marge, mag }) {
+  w = metVia(net, straten, w.basis || w, w.via || []); // opnieuw opgebouwd, zodat elke omweg later op dezelfde plek terugkomt
+  if (!w) return null;
+  const lijn = lijnVan(net, w), ruimte = max - w.lengte;
+  if (ruimte < 20) return null;
+  const goed = caches.map((c, i) => i).filter((i) => mag(caches[i]));
+  const bij = (i, l) => totLijn(caches[i].punt, l).meter <= marge;
+  const dicht = goed.filter((i) => totLijn(caches[i].punt, lijn).meter <= Math.min(ruimte / 2, 500));
+  const per = perStuk(net, caches, marge), verlies = (t) => 500 * (per[t]?.length || 0);
+  const telt = new Set(goed), wegen = new Map(), stukken = new Map();
+  const weg = (i) => { if (!wegen.has(i)) wegen.set(i, wegenVanaf(straten, net, caches[i].punt, ruimte + 300)); return wegen.get(i); };
+  const stuk = (i, k) => { const n = `${i} ${k}`; if (!stukken.has(n)) { const l = weg(i).lijn(k); stukken.set(n, { l, langs: dicht.filter((j) => bij(j, l)) }); } return stukken.get(n); };
+  // wat elk eigen stuk van de wandeling oplevert, ook de stukken naar eerder toegevoegde caches
+  let nu = w, delen = w.trajecten.map((t) => per[t].filter((i) => telt.has(i)));
+  const via = [...(w.via || [])], begin = new Set(delen.flat());
+  for (let rest = ruimte; rest >= 20;) {
+    const heb = new Set(delen.flat());
+    let beste = null;
+    for (const i of dicht) {
+      if (heb.has(i) || weg(i).totStraat > 300) continue;
+      const plek = bestePlek(net, nu, (k) => weg(i).afstand(k), verlies);
+      if (!plek) continue;
+      const van = nu.knopen[plek.i], einde = nu.knopen[plek.vervang ? plek.i + 1 : plek.i];
+      const extra = weg(i).afstand(van) + weg(i).afstand(einde) - (plek.vervang ? net.trajecten[nu.trajecten[plek.i]].lengte : 0);
+      if (!(extra <= rest)) continue;
+      const erbij = [stuk(i, van).langs, stuk(i, einde).langs];
+      const straks = [...delen.slice(0, plek.i), ...erbij, ...delen.slice(plek.vervang ? plek.i + 1 : plek.i)];
+      const winst = new Set(straks.flat()).size - heb.size;
+      if (winst < 1 || extra > winst * PER_CACHE) continue;
+      const score = winst / Math.max(extra, 50);
+      if (!beste || score > beste.score) beste = { score, i, plek, extra, straks };
+    }
+    if (!beste) break;
+    const stap = { code: caches[beste.i].code, punt: caches[beste.i].punt, op: { i: beste.plek.i, vervang: beste.plek.vervang } }, volgend = viaPunt(net, straten, nu, stap, verlies);
+    dicht.splice(dicht.indexOf(beste.i), 1);
+    if (!volgend || drieKeer(lijnVan(net, volgend)) > drieKeer(lijnVan(net, nu))) continue;
+    rest -= beste.extra; nu = volgend; delen = beste.straks; via.push(stap);
+  }
+  // opnieuw geteld op de echte wandeling; een cache die door een omweg wegvalt, gaat eraf
+  const nuPer = perStuk(net, caches, marge), winst = new Set(nu.trajecten.flatMap((t) => nuPer[t]).filter((i) => telt.has(i))).size - begin.size;
+  return winst > 0 ? { via, winst, extra: lengteVan(net, nu) - w.lengte } : null;
+}
+const lengteVan = (net, w) => w.trajecten.reduce((s, t) => s + net.trajecten[t].lengte, 0);
 
 /** Per traject de caches binnen `marge` meter. */
 export function perStuk(net, caches, marge) {

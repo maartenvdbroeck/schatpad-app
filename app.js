@@ -460,6 +460,33 @@ function zetWandeling(w) {
   tekenRoute(true);
 }
 
+/** Eén regel met de caches die nog binnen je gekozen afstand passen, en een knop om ze allemaal mee te nemen. */
+const voorstellen = new WeakMap();
+function meerKnop(w) {
+  const vak = el('div', { className: 'rij meercaches', hidden: true }), max = staat.km.split('-')[1] * 1000;
+  if (!staat.caches.length || w.lengte >= max) return vak;
+  const toon = (m) => {
+    if (!m) return;
+    const n = m.winst, knop = el('button', { type: 'button', textContent: n === 1 ? 'Neem mee' : 'Neem ze mee' });
+    knop.addEventListener('click', () => {
+      const nieuw = S.metVia(net, straten, w.basis || w, m.via, verlies());
+      if (!nieuw || huidige() !== w) return;
+      zetWandeling(nieuw);
+      noteer(`Meer caches meegenomen: ${n}, ${nieuw.lengte - w.lengte} m verschil`);
+      toost(`${tel(n, 'cache', 'caches')} erbij: ${verschil(nieuw.lengte - w.lengte)}, samen ${km(nieuw.lengte)} km.`, 10000, () => { if (huidige()?.sleutel === nieuw.sleutel) zetWandeling(w); });
+    });
+    vak.append(el('span', { textContent: `Nog ${tel(n, 'cache', 'caches')} vlakbij, ${n === 1 ? '' : 'samen '}${verschil(m.extra)}` }), knop);
+    vak.hidden = false;
+  };
+  if (voorstellen.has(w)) toon(voorstellen.get(w));
+  else haalStraten().then(() => new Promise((r) => { setTimeout(r, 50); })).then(() => { // eerst de wandeling tonen, dan het rekenwerk
+    if (!vak.isConnected) return;
+    voorstellen.set(w, S.meerCaches(net, straten, w, staat.caches, { max, marge: staat.marge, mag: (c) => S.isDoosje(c) && !staat.log[c.code] }));
+    toon(voorstellen.get(w));
+  }).catch(() => {});
+  return vak;
+}
+
 async function voegToe(wat) {
   const oud = huidige(), naam = wat.code !== undefined ? staat.caches.find((c) => c.code === wat.code).naam : hoofd(knoopNaam(wat.knoop));
   if (!oud) return;
@@ -590,7 +617,7 @@ function detail(w) {
     begin.addEventListener('click', () => startWandeling());
     d.append(begin);
   }
-  d.append(verloop(w));
+  d.append(verloop(w), meerKnop(w));
   if (w.knopen[0] !== w.knopen.at(-1)) d.append(...[tramTerug(w)].filter(Boolean));
   if (net.plekken) d.append(...[plekKnop(w)].filter(Boolean));
   d.append(el('ol', { className: 'knooprij', ariaLabel: 'Volg deze knooppunten' }, ...w.knopen.map((i) => net.knopen[i]).map(({ nr: n, eigen }) => (n ? el('li', { className: 'bord', textContent: n }) : eigen !== undefined ? el('li', { className: 'bord eigen', textContent: '◆', title: 'Cache die je toevoegde', ariaLabel: 'toegevoegde cache' }) : el('li', { className: 'bord leeg', title: 'Splitsing zonder nummer', ariaLabel: 'splitsing zonder nummer' })))));

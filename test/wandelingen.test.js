@@ -298,3 +298,37 @@ test('het pakket voor het horloge geeft dezelfde lijn, knooppunten en caches ter
   assert.equal(p.r, 1);
   assert.deepEqual(p.c, [['P1', 'Proef', 264450, 5111160, `${'x'.repeat(499)}…`]]);
 });
+
+test('meer caches meenemen: binnen de afstand, juist geteld en later precies gelijk', () => {
+  const eigen = S.maakNetwerk(JSON.parse(readFileSync(new URL('../data/netwerk.json', import.meta.url))));
+  const straten = S.maakStraten(JSON.parse(readFileSync(new URL('../data/straten.json', import.meta.url))));
+  let s = 7;
+  const toeval = () => (s = (s * 16807) % 2147483647) / 2147483647;
+  const caches = Array.from({ length: 700 }, (_, i) => ({ code: `N${i}`, punt: [2.55 + toeval() * 0.2, 51.08 + toeval() * 0.08], soort: i % 5 ? 'doosje' : 'mystery' }));
+  const naar = eigen.knopen.findIndex((k) => k.nr === 43), max = 5000;
+  const wandelingen = [...S.rangschik(eigen, S.rondjes(eigen, start, 2000, 4000), caches, 100).slice(0, 12), ...S.rangschik(eigen, S.vanNaar(eigen, start, naar, 1000, 4500).wandelingen, caches, 100).slice(0, 6)];
+  let keer = 0;
+  for (const w of wandelingen) {
+    const m = S.meerCaches(eigen, straten, w, caches, { max, marge: 100, mag: S.isDoosje });
+    if (!m) continue;
+    keer++;
+    const nieuw = S.metVia(eigen, straten, w.basis || w, JSON.parse(JSON.stringify(m.via))), [na] = S.rangschik(eigen, [nieuw], caches, 100);
+    assert.equal(na.lengte - w.lengte, m.extra);
+    assert.ok(na.lengte <= max);
+    assert.equal(na.caches.length - w.caches.length, m.winst);
+    assert.ok(m.via.every((v) => S.isDoosje(caches.find((c) => c.code === v.code))));
+    assert.ok(Math.abs(S.maakRoute(eigen, na).lengte - na.lengte) < 40);
+    assert.equal(na.knopen[0], w.knopen[0]);
+    assert.equal(na.knopen.at(-1), w.knopen.at(-1));
+    assert.ok(S.drieKeer(S.lijnVan(eigen, na)) <= S.drieKeer(S.lijnVan(eigen, w)));
+  }
+  assert.ok(keer >= 5, `${keer} voorstellen`);
+  assert.equal(S.meerCaches(eigen, straten, wandelingen[0], caches, { max: wandelingen[0].lengte, marge: 100, mag: S.isDoosje }), null);
+  assert.equal(S.meerCaches(eigen, straten, wandelingen[0], caches, { max, marge: 100, mag: () => false }), null);
+});
+
+test('een stuk dat je drie keer loopt, valt op', () => {
+  const p = [2.6, 51.1], q = [2.603, 51.1];
+  assert.equal(S.drieKeer([p, q, p]), 0);
+  assert.ok(S.drieKeer([p, q, p, q]) > 150);
+});
