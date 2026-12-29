@@ -460,7 +460,9 @@ def main(land, routepad, vlakpad, uitmap, wegpad=None):
     natuur, druk = Raster(per, 20), Raster(vl, 10)
     zeg(lees_vlakken(vlakpad, natuur), "vlakken natuur")
     natuur.klaar()
-    onder, boven, brug = Raster(vl, 10), Raster(vl, 10), Raster(vl, 10)
+    # Waar het Vlaamse hoogtemodel kan gelden, ook als de routes er uit OpenStreetMap komen.
+    grondig = {v for v in per if land == "belgium" and (v[1] + 1) * BY - 90 > 50.68} | vl
+    onder, boven, brug = Raster(vl, 10), Raster(vl, 10), Raster(grondig, 10)
     if wegpad and vl:
         for o in osmium.FileProcessor(wegpad).with_locations().with_filter(osmium.filter.KeyFilter("highway")):
             if not o.is_way():
@@ -488,13 +490,13 @@ def main(land, routepad, vlakpad, uitmap, wegpad=None):
     cop, dh, nieuw, totaal = Copernicus(), Dhmv(), 0, 0
     for n, (v, rij) in enumerate(sorted(per.items())):
         pad = os.path.join(uitmap, f"{v[0]}_{v[1]}.json")
-        oud = {}
+        oud, nieuw_hier, was_grond = {}, 0, False
         if os.path.exists(pad):  # hoogtes van trajecten die niet wijzigden, hoeven we niet opnieuw op te halen
             with open(pad, encoding="utf-8") as fh:
                 d = json.load(fh)
             if d.get("v") == VERSIE:
-                oud = {str(t[6]): t[7] for t in d["trajecten"]}
-        model, klaar = (dh if v in vl else cop), False
+                oud, was_grond = {str(t[6]): t[7] for t in d["trajecten"]}, d.get("grond") == 1
+        klaar, op_grond = set(), 0
         volg, knopen, tr, rn, rt = {}, [], [], {}, []
 
         def knoop(k):
@@ -521,11 +523,17 @@ def main(land, routepad, vlakpad, uitmap, wegpad=None):
             lijn = codeer(p)
             h = oud.get(str(lijn))
             if h is None:
-                if not klaar:
-                    model.vak(v)
-                    klaar = True
-                h = hoogtes(model, p, brug if v in vl else None)
+                for model in ([dh, cop] if v in grondig else [cop]):
+                    if model not in klaar:
+                        model.vak(v)
+                        klaar.add(model)
+                    if model is dh and v not in vl and np.isnan(dh(*np.asarray(p).T)).mean() > 0.2:
+                        continue  # over de grens van Vlaanderen
+                    h = hoogtes(model, p, brug if model is dh else None)
+                    op_grond += model is dh
+                    break
                 nieuw += 1
+                nieuw_hier += 1
             mijn = []
             for i in sorted(i for i in r if i >= 0):
                 if i not in rn:
@@ -551,6 +559,8 @@ def main(land, routepad, vlakpad, uitmap, wegpad=None):
             if len(boom.query(punt, predicate="dwithin", distance={"bank": 40, "toilet": 300, "uitzicht": 300}[p[0]])):
                 dicht.append(p)
         data = {"v": VERSIE, "bron": "vl" if v in vl else "osm", "knopen": knopen, "trajecten": tr, "routes": rt, "plekken": dicht, "haltes": hp[v]}
+        if nieuw_hier and op_grond > 0.8 * nieuw_hier or was_grond and not nieuw_hier:
+            data["grond"] = 1  # de hoogtes zijn die van de grond, niet van daken en bomen
         with open(pad, "w", encoding="utf-8") as fh:
             json.dump(data, fh, ensure_ascii=False, separators=(",", ":"))
         totaal += os.path.getsize(pad)

@@ -59,7 +59,7 @@ export function voegVakToe(net, data) {
   for (const [ka, kb, lengte, natuur, onverhard, druk, rij, hoogte, bij = []] of data.trajecten) {
     const a = volg[ka], b = volg[kb], lijn = decodeer(rij);
     const i = net.trajecten.push({
-      a, b, lengte, natuur, onverhard, druk, lijn, routes: bij.map((n) => routes[n]),
+      a, b, lengte, natuur, onverhard, druk, lijn, ruw: data.bron !== 'vl' && !data.grond, routes: bij.map((n) => routes[n]),
       hoogte: hoogte && hoogte.map((h, n) => [lengte * n / (hoogte.length - 1), h / 10]),
       uitzicht: uitzicht.flatMap((p) => (Math.abs(p.punt[1] - lijn[0][1]) < 0.1 && totLijn(p.punt, lijn).meter <= LANGS.uitzicht ? [begin + plekken.indexOf(p)] : [])),
     }) - 1;
@@ -168,7 +168,7 @@ export function afstandenTot(net, doel, zwaar = new Set(), tot = Infinity) {
   return { d, via };
 }
 
-const STAPPEN = 400000; // rem op het zoeken, zodat een telefoon niet vastloopt
+const STAPPEN = 800000; // rem op het zoeken, zodat een telefoon niet vastloopt
 
 /** Husselt een rij, telkens op dezelfde manier bij hetzelfde begingetal. */
 function hussel(rij, toeval) {
@@ -179,14 +179,17 @@ function hussel(rij, toeval) {
 function dobbel(s) { return () => { s = (s * 1103515245 + 12345) % 2147483648; return s / 2147483648; }; }
 
 /** Alle paden van min tot max meter. Zijn het er te veel, dan een gespreide greep in alle richtingen. */
-function zoekPaden(net, van, naar, min, max, budget = STAPPEN, dicht = null) {
+function zoekPaden(net, van, naar, min, max, budget = STAPPEN, dicht = null, teller = { op: 0 }) {
   const rest = afstandenTot(net, naar, undefined, max).d;
   if (dicht) for (const i of dicht) rest[i] = Infinity;
   const alles = loopPaden(net, van, naar, min, max, rest, budget, null);
+  teller.op += alles.stappen;
   if (alles.klaar) { dicht?.add(van); return alles.uit; }
   const greep = new Map(), PROEVEN = 60;
   for (let i = 1; i <= PROEVEN; i++) {
-    for (const w of loopPaden(net, van, naar, min, max, rest, budget / PROEVEN, dobbel(i * 7919)).uit) greep.set(w.trajecten.join(), w);
+    const proef = loopPaden(net, van, naar, min, max, rest, budget / PROEVEN, dobbel(i * 7919));
+    teller.op += proef.stappen;
+    for (const w of proef.uit) greep.set(w.trajecten.join(), w);
   }
   return [...greep.values()];
 }
@@ -215,7 +218,7 @@ function loopPaden(net, van, naar, min, max, rest, budget, toeval) {
     }
   };
   stap(van, 0);
-  return { uit, klaar: stappen <= budget };
+  return { uit, stappen, klaar: stappen <= budget };
 }
 
 function verrijk(net, w) {
@@ -289,11 +292,13 @@ export function rondjes(net, start, min, max, straal = 1000) {
     .map((k, i) => ({ i, d: k.buren.length > 1 && !k.straat ? afstand(k.punt, net.knopen[start].punt) : Infinity }))
     .filter((k) => k.d <= straal)
     .sort((a, b) => a.d - b.d);
-  // Lange rondjes zijn er heel veel; dan delen de beginpunten de rekentijd.
-  const budget = max > 12000 ? Math.max(STAPPEN / dichtbij.length, 40000) : STAPPEN;
+  // Waar veel routes samenkomen, zijn er honderdduizenden rondjes. De beginpunten delen daarom de rekentijd: wat het ene
+  // niet nodig heeft, gaat naar de volgende. De helft is voor de greep als alles proberen niet lukt.
+  const teller = { op: 0 };
   const klaar = new Set(); // alle rondjes door deze knopen zijn al gevonden
-  for (const { i, d } of dichtbij) {
-    for (const w of zoekPaden(net, i, i, min, max, budget, klaar)) {
+  for (const [n, { i, d }] of dichtbij.entries()) {
+    const budget = Math.max(6000, (STAPPEN - teller.op) / (dichtbij.length - n) / 2);
+    for (const w of zoekPaden(net, i, i, min, max, budget, klaar, teller)) {
       verrijk(net, w);
       if (!uit.has(w.sleutel)) uit.set(w.sleutel, { ...w, naarStart: Math.round(d) });
     }
@@ -750,28 +755,39 @@ export function metHoogtes(net, data) {
 }
 
 const KLIM = 2; // kleinere hobbels tellen niet mee als stijgen of dalen
+// Buiten Vlaanderen meet het hoogtemodel ook daken en boomtoppen. Daar telt pas een klim van 8 m, en zegt een verschil van minder
+// dan 25 m niets. Zo kwam het stijgen op dezelfde wandelingen in heuvels het dichtst bij dat van het Vlaamse model.
+const RUW = { klim: 8, vlak: 25 };
+
+/** Hoeveel je langs een lijn van [afstand, hoogte] stijgt en daalt. */
+export function klimmen(lijn, drempel = KLIM) {
+  // Een klim telt pas als hij minstens zo hoog is als de drempel; anders zou elke rimpel in het terrein meetellen.
+  let stijgt = 0, daalt = 0, keer = lijn[0][1], top = keer, dal = keer, richting = 0;
+  for (const [, h] of lijn) {
+    top = Math.max(top, h); dal = Math.min(dal, h);
+    if (richting >= 0 && top - h >= drempel) { stijgt += richting ? top - keer : 0; keer = top; dal = h; richting = -1; }
+    else if (richting <= 0 && h - dal >= drempel) { daalt += richting ? keer - dal : 0; keer = dal; top = h; richting = 1; }
+  }
+  if (richting > 0) stijgt += top - keer;
+  if (richting < 0) daalt += keer - dal;
+  return { stijgt, daalt };
+}
 
 /** Het hoogteprofiel van een wandeling, met hoeveel je stijgt en daalt. Null als de hoogte van een stuk ontbreekt. */
 export function profiel(net, w) {
   const lijn = [];
-  let langs = 0;
+  let langs = 0, ruw = false;
   for (const [i, n] of w.trajecten.entries()) {
-    const { a, lengte, hoogte } = net.trajecten[n];
+    const { a, lengte, hoogte, ruw: r } = net.trajecten[n];
     if (!hoogte) return null;
+    ruw ||= r;
     const heen = a === w.knopen[i], vol = hoogte.at(-1)[0] || 1;
     for (const [l, h] of heen ? hoogte : [...hoogte].reverse()) lijn.push([langs + (heen ? l : vol - l) * lengte / vol, h]);
     langs += lengte;
   }
-  // Een klim telt pas als hij minstens KLIM meter hoog is; anders zou elke rimpel in het terrein meetellen.
-  let stijgt = 0, daalt = 0, keer = lijn[0][1], top = keer, dal = keer, richting = 0;
-  for (const [, h] of lijn) {
-    top = Math.max(top, h); dal = Math.min(dal, h);
-    if (richting >= 0 && top - h >= KLIM) { stijgt += richting ? top - keer : 0; keer = top; dal = h; richting = -1; }
-    else if (richting <= 0 && h - dal >= KLIM) { daalt += richting ? keer - dal : 0; keer = dal; top = h; richting = 1; }
-  }
-  if (richting > 0) stijgt += top - keer;
-  if (richting < 0) daalt += keer - dal;
-  return { lijn, stijgt, daalt, laagst: Math.min(...lijn.map((p) => p[1])), hoogst: Math.max(...lijn.map((p) => p[1])) };
+  const hs = lijn.map((p) => p[1]), laagst = Math.min(...hs), hoogst = Math.max(...hs), drempel = ruw ? RUW.klim : KLIM;
+  if (ruw && hoogst - laagst < RUW.vlak) return null;
+  return { lijn, ...klimmen(lijn, drempel), drempel, laagst, hoogst };
 }
 
 /** De hoogte na zoveel meter, uit de lijn van een profiel. */

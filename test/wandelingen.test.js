@@ -421,3 +421,19 @@ test('straten uit een kaarttegel: een kruising telt, een brug niet, en doodlopen
   assert.equal(n.trajecten.length, 3);
   assert.ok(n.trajecten.every((t) => t.natuur === 100));
 });
+
+test('ruwe hoogtes: een klein verschil zegt niets, een echte klim wel', () => {
+  const maak = (hs, ruw) => ({ knopen: [], trajecten: [{ a: 0, b: 1, lengte: 1000, ruw, hoogte: hs.map((h, i) => [1000 * i / (hs.length - 1), h]) }] }), w = { knopen: [0, 1], trajecten: [0] };
+  assert.equal(S.profiel(maak([5, 20, 6, 22, 5], true), w), null);
+  assert.equal(Math.round(S.profiel(maak([5, 20, 6, 22, 5], false), w).stijgt), 31);
+  assert.equal(Math.round(S.profiel(maak([5, 60, 56, 90], true), w).stijgt), 85);
+});
+
+test('rondjes blijven snel waar heel veel paden samenkomen', () => {
+  const net = { knopen: [], trajecten: [], routes: [] }, n = 14;
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) net.knopen.push({ punt: [5 + x * 0.002, 50 + y * 0.0013], nr: 0, buren: [] });
+  const weg = (a, b) => { const t = net.trajecten.push({ a, b, lengte: 145, natuur: 50, onverhard: 50, druk: 0, lijn: [net.knopen[a].punt, net.knopen[b].punt], routes: [] }) - 1; net.knopen[a].buren.push({ naar: b, traject: t }); net.knopen[b].buren.push({ naar: a, traject: t }); };
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) { if (x) weg(y * n + x, y * n + x - 1); if (y) weg(y * n + x, (y - 1) * n + x); }
+  const begin = Date.now(), r = S.rondjes(net, 100, 3000, 5000);
+  assert.ok(r.length > 20 && Date.now() - begin < 3000);
+});

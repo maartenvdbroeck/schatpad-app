@@ -418,10 +418,11 @@ let wijzer = null; // het punt op je wandeling dat je aanwijst
 /** Wat er te zeggen is over een punt op je wandeling. */
 function leesPunt(w, route, langs) {
   const n = Math.min(Math.max(1, route.knopen.findIndex((k) => k.langs >= langs)) - 1, w.trajecten.length - 1);
-  const rest = route.lengte - langs, p = S.profiel(net, w), hoog = p && `${Math.round(S.hoogteOp(p.lijn, langs * p.lijn.at(-1)[0] / route.lengte))} m hoog`;
-  return langs < 20 ? ['Het begin', samen([`Hele wandeling: ${km(route.lengte)} km, ${minuten(route.lengte)}`, hoog])]
-    : rest < 20 ? ['Het einde', samen([`Na ${km(route.lengte)} km, ${minuten(route.lengte)}`, hoog])]
-      : [`Na ${ver(langs)}, ${minuten(langs)}`, samen([`Nog ${ver(rest)}, ${minuten(rest)}`, bodem(net.trajecten[w.trajecten[n]]), hoog])];
+  const rest = route.lengte - langs, p = S.profiel(net, w), waar = p && langs * p.lijn.at(-1)[0] / route.lengte, hoog = p && `${Math.round(S.hoogteOp(p.lijn, waar))} m hoog`;
+  const tot = p ? S.klimmen(p.lijn.filter(([l]) => l <= waar), p.drempel).stijgt : 0, heel = minuten(zwaarte(route.lengte, p?.stijgt));
+  return langs < 20 ? ['Het begin', samen([`Hele wandeling: ${km(route.lengte)} km, ${heel}`, hoog])]
+    : rest < 20 ? ['Het einde', samen([`Na ${km(route.lengte)} km, ${heel}`, hoog])]
+      : [`Na ${ver(langs)}, ${minuten(zwaarte(langs, tot))}`, samen([`Nog ${ver(rest)}, ${minuten(zwaarte(rest, p ? Math.max(0, p.stijgt - tot) : 0))}`, bodem(net.trajecten[w.trajecten[n]]), hoog])];
 }
 function wijs(punt) {
   const p = [punt[1], punt[0]];
@@ -799,6 +800,8 @@ function zoek({ inBeeld = true, vorige = null } = {}) {
 // ---------- Lijst ----------
 
 const ver = (m) => (m < 950 ? `${Math.max(10, Math.round(m / 10) * 10)} m` : `${km(m)} km`);
+/** Klimmen kost tijd: 1 minuut per 10 m, zoveel als 67 m verder stappen. */
+const zwaarte = (m, stijgt = 0) => m + stijgt * 6.7;
 const minuten = (m) => (m > 3900 ? duur(m) : `${Math.max(1, Math.round(m / 4000 * 60))} min`);
 const km = (m) => (m / 1000).toLocaleString('nl-BE', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 const duur = (m) => { const t = Math.round(m / 4000 * 12) * 5; return t < 60 ? `${t} min` : `${Math.floor(t / 60)} u ${String(t % 60).padStart(2, '0')}`; };
@@ -828,8 +831,8 @@ function toonLijst() {
     const open = i === gekozen && !beleef;
     const knop = el('button', { type: 'button', className: 'wandeling' },
       el('strong', { textContent: `${km(w.lengte)} km` }),
-      el('small', { textContent: `Ongeveer ${duur(w.lengte)}${w.caches.length ? ' plus zoektijd' : ''}, ${hoogte ? `${klim(hoogte.stijgt)}, ` : ''}${w.natuur}% natuur, ${w.onverhard}% onverhard` }));
-    if (w.naarStart > 0) knop.append(el('small', { textContent: `Begint op ${w.naarStart} m van ${knoopNaam(staat.van)} (in vogelvlucht)` }));
+      el('small', { textContent: `Ongeveer ${duur(zwaarte(w.lengte, hoogte?.stijgt))}${w.caches.length ? ' plus zoektijd' : ''}, ${hoogte ? `${klim(hoogte.stijgt)}, ` : ''}${w.natuur}% natuur, ${w.onverhard}% onverhard` }));
+    if (w.naarStart > 0) knop.append(el('small', { textContent: `Begint op ${w.naarStart} m van ${net.knopen[staat.van].nr ? knoopNaam(staat.van) : 'je start'} (in vogelvlucht)` }));
     if (w.aanloop !== undefined) knop.append(el('small', { className: 'aanloop', textContent: `Eerst ${ver(w.aanloop)} te voet, ongeveer ${minuten(w.aanloop)}, tot ${knoopNaam(w.knopen[0])}${w.aanloop < 100 ? '' : staat.soort === 'ab' ? `. Samen ${km(w.lengte + w.aanloop)} km` : `. Samen ${km(w.lengte + 2 * w.aanloop)} km, heen en terug`}` }));
     const { uitzicht, druk } = S.karakter(net, w), langs = samen([uitzicht > 0 && `langs ${tel(uitzicht, 'uitzichtpunt', 'uitzichtpunten')}`, druk >= 10 && `${druk}% langs een drukke weg`, S.vooralHeenWeer(net, w) && 'loopt vooral heen en weer']);
     if (langs) knop.append(el('small', { textContent: hoofd(langs) }));
