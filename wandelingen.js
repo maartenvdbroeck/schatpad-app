@@ -698,6 +698,8 @@ ${punten}
 
 // ---------- Naar je horloge ----------
 
+const kort = (s, n) => (s.length > n ? `${s.slice(0, n - 1).trimEnd()}…` : s);
+
 /** Alles wat het horloge nodig heeft om een wandeling zonder gsm te volgen. */
 export function maakHorlogepakket(net, w, caches, terug) {
   const route = maakRoute(net, w), nummers = w.knopen.map((i) => net.knopen[i].nr).filter(Boolean);
@@ -708,6 +710,6 @@ export function maakHorlogepakket(net, w, caches, terug) {
     v: 1, i, t: terug, r: route.rond ? 1 : 0, l,
     n: `${(w.lengte / 1000).toFixed(1).replace('.', ',')} km: ${nummers.slice(0, 12).join('-')}`,
     k: route.knopen.map((k) => [Math.round(k.langs), String(net.knopen[k.i].nr || '')]),
-    c: caches.map((c) => [c.code, c.naam, Math.round(c.punt[0] * 1e5), Math.round(c.punt[1] * 1e5), String(c.hint || '').slice(0, 200)]),
+    c: caches.map((c) => [c.code, c.naam, Math.round(c.punt[0] * 1e5), Math.round(c.punt[1] * 1e5), kort(String(c.hint || ''), 500)]),
   };
 }

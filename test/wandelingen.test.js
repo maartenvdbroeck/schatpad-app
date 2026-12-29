@@ -290,11 +290,11 @@ test('plekken en drukke wegen horen bij het netwerk', () => {
 
 test('het pakket voor het horloge geeft dezelfde lijn, knooppunten en caches terug', () => {
   const w = S.rangschik(net, S.rondjes(net, start, 3000, 5000), [], 100)[0], route = S.maakRoute(net, w);
-  const p = JSON.parse(JSON.stringify(S.maakHorlogepakket(net, w, [{ code: 'P1', naam: 'Proef', punt: [2.6445, 51.1116], hint: 'x'.repeat(500) }], 'https://voorbeeld.invalid/')));
+  const p = JSON.parse(JSON.stringify(S.maakHorlogepakket(net, w, [{ code: 'P1', naam: 'Proef', punt: [2.6445, 51.1116], hint: 'x'.repeat(600) }], 'https://voorbeeld.invalid/')));
   const lijn = S.decodeer(p.l);
   assert.equal(lijn.length, route.lijn.length);
   lijn.forEach((q, i) => assert.ok(S.afstand(q, route.lijn[i]) < 2));
   assert.deepEqual(p.k.map((k) => k[1]), route.knopen.map((k) => String(net.knopen[k.i].nr || '')));
   assert.equal(p.r, 1);
-  assert.deepEqual(p.c, [['P1', 'Proef', 264450, 5111160, 'x'.repeat(200)]]);
+  assert.deepEqual(p.c, [['P1', 'Proef', 264450, 5111160, `${'x'.repeat(499)}…`]]);
 });
