@@ -335,33 +335,46 @@ function verloop(w) {
 const PLEK = {
   uitzicht: ['Uitzichtpunt', 'uitzichtpunt', 'uitzichtpunten'],
   toilet: ['Toilet', 'toilet', 'toiletten', 'M7 4a2 2 0 1 0 .01 0M5 9h4v6H8v5H6v-5H5zM17 4a2 2 0 1 0 .01 0M17 9l-3 7h2v4h2v-4h2zM12 4v16'],
-  cafe: ['Café', 'café', 'cafés', 'M5 8h11v6a4 4 0 0 1-4 4H9a4 4 0 0 1-4-4zM16 10h2a2 2 0 0 1 0 5h-2M8 5V3M12 5V3M4 21h13'],
   bank: ['Bank', 'bank', 'banken', 'M4 8h16M4 12h16M3 16h18M6 16v4M18 16v4'],
 };
 const langsWandeling = (w) => S.plekkenLangs(net, S.lijnVan(net, w));
 
-/** Tekent wat er langs je wandeling ligt, nooit over elkaar: wat zeldzaam is gaat voor. */
+/** Tekent wat er langs je wandeling ligt. Wat van dezelfde soort dicht bijeen ligt, wordt één teken; naast een knooppunt schuift het opzij. */
 function tekenPlekken() {
   lagen.plekken.clearLayers();
+  if ($('plekrest')) $('plekrest').textContent = '';
   const w = huidige();
   if (!staat.plekken || !w) return;
-  const rang = Object.keys(PLEK), bezet = [];
-  for (const p of langsWandeling(w).sort((a, b) => rang.indexOf(a.soort) - rang.indexOf(b.soort))) {
-    const om = [p.punt[1], p.punt[0]], q = kaart.project(om), [naam, , , pad] = PLEK[p.soort];
-    if (bezet.some((b) => b.distanceTo(q) < 30)) continue;
-    bezet.push(q);
+  const op = ([x, y]) => kaart.project([y, x]), groepen = [];
+  for (const p of langsWandeling(w)) {
+    const q = op(p.punt), g = groepen.find((k) => k.soort === p.soort && k.q.distanceTo(q) < 30);
+    if (g) g.rij.push(p); else groepen.push({ soort: p.soort, q, rij: [p] });
+  }
+  const rang = Object.keys(PLEK), bezet = [...w.knopen.filter((i) => net.knopen[i].nr).map((i) => net.knopen[i].punt), net.knopen[staat.van].punt].map(op);
+  const opzij = [[0, 0], ...[0, 1, 2, 3, 4, 5, 6, 7].map((k) => [Math.cos(k * Math.PI / 4) * 30, Math.sin(k * Math.PI / 4) * 30])];
+  let weg = 0;
+  for (const { soort, q, rij } of groepen.sort((a, b) => rang.indexOf(a.soort) - rang.indexOf(b.soort))) {
+    const plaats = opzij.map(([x, y]) => q.add([x, y])).find((k) => bezet.every((b) => b.distanceTo(k) >= 29));
+    if (!plaats) { weg++; continue; }
+    bezet.push(plaats);
+    const [een, , meer, pad] = PLEK[soort], [p] = rij, veel = rij.length > 1, naam = veel ? `${rij.length} ${meer}` : een;
     const teken = pad ? el('i') : kijker();
     if (pad) teken.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${pad}"/></svg>`;
-    L.marker(om, { icon: L.divIcon({ className: pad ? 'plek' : 'uitzicht plek', iconSize: [30, 30], html: teken }), title: p.naam || naam, alt: `${naam}${p.naam ? `: ${p.naam}` : ''}`, keyboard: false, zIndexOffset: -500 })
-      .on('click', () => { vergeetWijzer(); wolk(p.punt, p.naam || naam, samen([p.naam && naam, p.extra, `na ${ver(p.langs)}`, `${Math.max(5, Math.round(p.meter / 5) * 5)} m van het pad`])); }).addTo(lagen.plekken);
+    L.marker(kaart.unproject(plaats), { icon: L.divIcon({ className: pad ? 'plek' : 'uitzicht plek', iconSize: [30, 30], html: teken }), title: naam, alt: naam, keyboard: false, zIndexOffset: -500 })
+      .on('click', () => {
+        vergeetWijzer();
+        const eigen = !veel && p.naam;
+        wolk(p.punt, eigen || naam, samen([eigen && naam, !veel && p.extra, soort === 'toilet' && 'kan gesloten zijn', `${veel ? 'vanaf' : 'na'} ${ver(p.langs)}`, !veel && `${Math.max(5, Math.round(p.meter / 5) * 5)} m van het pad`]));
+      }).addTo(lagen.plekken);
   }
+  if ($('plekrest') && weg) $('plekrest').textContent = '. Zoom in voor alles';
 }
 function plekKnop(w) {
   const rij = langsWandeling(w), wat = samen(Object.entries(PLEK).map(([soort, [, een, meer]]) => tel(rij.filter((p) => p.soort === soort).length, een, meer)));
   if (!wat) return null;
   const vink = el('input', { type: 'checkbox', checked: !!staat.plekken });
   vink.addEventListener('change', () => { staat.plekken = vink.checked; bewaar(); tekenPlekken(); });
-  return el('label', { className: 'plekkeuze' }, vink, el('span', {}, 'Toon op de kaart', el('small', { textContent: wat })));
+  return el('label', { className: 'plekkeuze' }, vink, el('span', {}, 'Toon op de kaart', el('small', {}, wat, el('span', { id: 'plekrest' }))));
 }
 
 /** Wat je met een knooppunt kunt doen. Een tik op de kaart verandert dus nooit meteen iets. */
@@ -568,7 +581,7 @@ function detail(w) {
       try { await opslaan(`schatpad-${nummers.join('-')}.gpx`, S.maakGpx(naam, S.lijnVan(net, w), [...w.caches, ...w.extra].map((i) => staat.caches[i]))); melding.textContent = ''; }
       catch { melding.textContent = 'De route is niet bewaard.'; }
     });
-    d.append(el('div', { className: 'rij' }, ...(alsApp ? [deelKnop(w)] : []), bewaarKnop(w), knop, melding));
+    d.append(el('div', { className: 'rij' }, ...(alsApp ? [deelKnop(w)] : []), bewaarKnop(w), knop, ...(alsApp && staat.horloge ? [horlogeKnop(w)] : []), melding));
   }
   if (w.via?.length) {
     const weg = el('button', { type: 'button', textContent: 'Terug naar het voorstel' });
@@ -602,6 +615,37 @@ function deelKnop(w) {
     } catch (e) { if (e.name !== 'AbortError') toost('Delen lukt niet in deze browser.', 6000); }
   });
   return knop;
+}
+
+// ---------- Naar je horloge ----------
+
+/** Geeft de wandeling aan de app Schatpad horloge op deze gsm. Er gaat niets naar internet. */
+function horlogeKnop(w) {
+  const knop = el('button', { type: 'button', textContent: 'Naar horloge' });
+  knop.addEventListener('click', async () => {
+    const caches = [...w.caches, ...w.extra].map((i) => staat.caches[i]).filter((c) => c.soort !== 'uitzicht' && !staat.log[c.code]);
+    const pakket = S.maakHorlogepakket(net, w, caches, location.origin + location.pathname);
+    const stroom = new Blob([JSON.stringify(pakket)]).stream().pipeThrough(new CompressionStream('gzip'));
+    const bytes = new Uint8Array(await new Response(stroom).arrayBuffer());
+    const code = btoa(Array.from(bytes, (b) => String.fromCharCode(b)).join('')).replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '');
+    noteer(`Naar horloge: ${caches.length} caches`);
+    location.href = `intent://wandeling/${code}#Intent;scheme=schatpad;package=be.schatpad.app;end`;
+  });
+  return knop;
+}
+
+/** Wat je op je horloge vond, komt hier terug als code.tijd,code.tijd. */
+function logVanHorloge(tekst) {
+  const alle = [...staat.caches, ...staat.apart], nieuw = tekst.split(',').map((d) => d.split('.')).flatMap(([code, op]) => {
+    const c = alle.find((k) => k.code === code), t = Number(op) * 1000;
+    return c && !staat.log[code] && t > 1.7e12 && t < Date.now() + 864e5 ? [[code, { naam: c.naam, op: new Date(t).toISOString() }]] : [];
+  });
+  if (!nieuw.length) { toost('Alles van je horloge staat al in je logboek.', 6000); return; }
+  Object.assign(staat.log, Object.fromEntries(nieuw));
+  const weg = () => { zoek({ inBeeld: false, vorige: huidige() }); bewaar(); toonCaches(); };
+  weg();
+  noteer('Gelogd vanaf horloge');
+  toost(`${tel(nieuw.length, 'cache', 'caches')} van je horloge in je logboek.`, 12000, () => { for (const [code] of nieuw) delete staat.log[code]; weg(); });
 }
 
 function onthoud(w, gedaan) {
@@ -668,6 +712,14 @@ async function naarEigen() {
 }
 
 async function openLink() {
+  const horloge = location.hash.match(/^#(?:horloge$|log=([\w.,]+)$)/);
+  if (horloge) {
+    history.replaceState(history.state, '', location.pathname + location.search);
+    if (horloge[1]) { logVanHorloge(horloge[1]); return; }
+    staat.horloge = true; bewaar(); toonLijst();
+    toost('Je horloge is gekoppeld. In een open wandeling staat nu Naar horloge.', 10000);
+    return;
+  }
   const code = location.hash.match(/^#w=([0-9a-z]+)$/)?.[1];
   if (!code) return;
   if (onderweg) { toost('Stop eerst je wandeling om de gedeelde wandeling te openen.', 8000); return; }

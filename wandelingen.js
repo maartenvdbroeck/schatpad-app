@@ -409,7 +409,7 @@ export function rangschik(net, wandelingen, caches, marge, telt = isDoosje, volg
 // ---------- Plekken langs de weg ----------
 
 /** Hoe ver van het pad een plek nog telt als langs de wandeling. */
-export const LANGS = { uitzicht: 60, toilet: 100, cafe: 60, bank: 25 };
+export const LANGS = { uitzicht: 60, toilet: 100, bank: 25 };
 
 /** Voegt uitzichtpunten en drukke wegen toe aan het netwerk. Past het bestand niet bij dit netwerk, dan verandert er niets. */
 export function metPlekken(net, data) {
@@ -694,4 +694,20 @@ ${punten}
 </trkseg></trk>
 </gpx>
 `;
+}
+
+// ---------- Naar je horloge ----------
+
+/** Alles wat het horloge nodig heeft om een wandeling zonder gsm te volgen. */
+export function maakHorlogepakket(net, w, caches, terug) {
+  const route = maakRoute(net, w), nummers = w.knopen.map((i) => net.knopen[i].nr).filter(Boolean);
+  let vx = 0, vy = 0;
+  const l = route.lijn.flatMap(([x, y]) => { const a = Math.round(x * 1e5), b = Math.round(y * 1e5), uit = [a - vx, b - vy]; vx = a; vy = b; return uit; });
+  const i = `${plekCode(route.lijn[0])}-${Math.round(route.lengte)}-${caches.length}-${Date.now().toString(36)}`;
+  return {
+    v: 1, i, t: terug, r: route.rond ? 1 : 0, l,
+    n: `${(w.lengte / 1000).toFixed(1).replace('.', ',')} km: ${nummers.slice(0, 12).join('-')}`,
+    k: route.knopen.map((k) => [Math.round(k.langs), String(net.knopen[k.i].nr || '')]),
+    c: caches.map((c) => [c.code, c.naam, Math.round(c.punt[0] * 1e5), Math.round(c.punt[1] * 1e5), String(c.hint || '').slice(0, 200)]),
+  };
 }

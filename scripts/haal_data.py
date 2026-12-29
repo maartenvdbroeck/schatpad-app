@@ -3,7 +3,6 @@
 Wandelnetwerk: Toerisme Vlaanderen (WFS). Kaart: Overture Maps, grotendeels OpenStreetMap (ODbL).
 Gebruik: pip install -r scripts/requirements.txt && python scripts/haal_data.py
 Met het woord "straten" of "plekken" erachter vernieuw je alleen dat bestand.
-Cafés: Overture Maps, vooral van Meta (CDLA-Permissive-2.0); die staan niet in het OpenStreetMap-deel.
 """
 import datetime
 import json
@@ -187,9 +186,6 @@ def straten():
     print(len(volg), "kruispunten,", len(uit), "straten")
 
 
-CAFES = ("cafe", "pub", "bar", "beer_bar", "beach_bar", "bistro", "gastropub")
-
-
 def plekken():
     """Nuttige plekken met hun herkomst, en per traject hoeveel ervan langs een drukke weg loopt."""
     uit, gezien = [], {}
@@ -208,9 +204,6 @@ def plekken():
         if not soort or not osm or labels.get("access") in ("private", "no", "customers"):
             continue
         zet(soort, r, (r["names"] or {}).get("primary"), osm.split("@")[0], "betalend" if soort == "toilet" and labels.get("fee") == "yes" else None)
-    for r in sorted(overture("places", "place", ["id", "geometry", "taxonomy", "names", "confidence", "operating_status"]), key=lambda r: -r["confidence"]):
-        if (r["taxonomy"] or {}).get("primary") in CAFES and r["confidence"] >= 0.9 and r["operating_status"] in (None, "open"):
-            zet("cafe", r, r["names"]["primary"], r["id"])
 
     druk = unary_union([r["g"] for r in overture("transportation", "segment", ["geometry", "subtype", "class"])
                         if r["subtype"] == "road" and r["class"] in NIET_TE_VOET + DRUK]).buffer(20)
