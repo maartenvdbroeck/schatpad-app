@@ -36,21 +36,24 @@ function bewaar() {
   cachesBewaard = null;
   return false;
 }
+const KEUZE = 'schatpad-wandeling';
 const staat = { soort: 'rondje', km: '3-5', van: null, naar: null, marge: 100, volgorde: 'caches', log: {}, oplossingen: {}, verborgen: {}, wandelingen: [], filter: {}, ...bewaard(), apart: [] };
 for (const c of staat.caches) if (c.begin) staat.oplossingen[c.code] ??= c.punt; // uit oudere versies
 const nietOplosbaar = staat.caches.filter((c) => !S.oplosbaar(c)).length; // bewaard door een versie met een ruimere regel
 if (nietOplosbaar) staat.caches = staat.caches.filter(S.oplosbaar);
 
+/** Caches die je zelf aan een wandeling toevoegde: die blijven staan, wat je filter ook zegt. */
+const zelfGekozen = () => new Set([lees(KEUZE), staat.terugNaar, ...staat.wandelingen].flatMap((w) => (Array.isArray(w?.via) ? w.via : []).map((v) => v?.code)));
 /** Past een cache bij je filter? Wat niet in het bestand staat, telt als passend. */
-function past({ soort, moeilijkheid, terrein, grootte }) {
+function past({ code, soort, moeilijkheid, terrein, grootte }, zelf) {
   const { moeilijk, terrein: grond, groot } = staat.filter;
-  return soort === 'uitzicht' || !((moeilijk && Number(moeilijkheid) > moeilijk) || (grond && Number(terrein) > grond) || (groot && /^(nano|micro)$/i.test(grootte || '')));
+  return soort === 'uitzicht' || zelf.has(code) || !((moeilijk && Number(moeilijkheid) > moeilijk) || (grond && Number(terrein) > grond) || (groot && /^(nano|micro)$/i.test(grootte || '')));
 }
 /** Verdeelt alle caches in wat op de kaart komt en wat je filter opzij houdt. */
 function filter() {
-  const alle = [...staat.caches, ...staat.apart];
-  staat.caches = alle.filter(past);
-  staat.apart = alle.filter((c) => !past(c));
+  const alle = [...staat.caches, ...staat.apart], zelf = zelfGekozen(), mee = alle.map((c) => past(c, zelf));
+  staat.caches = alle.filter((_, i) => mee[i]);
+  staat.apart = alle.filter((_, i) => !mee[i]);
 }
 filter();
 cachesBewaard = nietOplosbaar ? null : staat.caches;
@@ -98,7 +101,7 @@ function tekenKaart(data) {
   lagen.rand = L.polyline([], { renderer: boven, pane: 'routes', weight: 9, interactive: false }).addTo(kaart);
   lagen.route = L.polyline([], { renderer: boven, pane: 'routes', weight: 5, interactive: false }).addTo(kaart);
   lagen.aanlooprand = L.polyline([], { renderer: boven, pane: 'routes', weight: 9, interactive: false }).addTo(kaart);
-  lagen.aanloop = L.polyline([], { renderer: boven, pane: 'routes', weight: 5, color: '#1769d2', dashArray: '2 9', interactive: false }).addTo(kaart);
+  lagen.aanloop = L.polyline([], { renderer: boven, pane: 'routes', weight: 5, color: kleur('aanloop'), dashArray: '2 9', interactive: false }).addTo(kaart);
   lagen.knopen = L.layerGroup().addTo(kaart);
   lagen.schatten = L.layerGroup().addTo(kaart);
   lagen.haltes = L.layerGroup().addTo(kaart);
@@ -138,6 +141,8 @@ function kleurKaart() {
   lagen.rand.setStyle({ color: kleur('papier') });
   lagen.aanlooprand.setStyle({ color: kleur('papier') });
   lagen.route.setStyle({ color: kleur('route') });
+  lagen.aanloop.setStyle({ color: kleur('aanloop') });
+  ik?.setStyle({ fillColor: kleur('aanloop') });
 }
 
 const knoopNaam = (i) => (net.knopen[i].nr ? `knooppunt ${net.knopen[i].nr}` : 'een punt zonder nummer');
@@ -176,7 +181,7 @@ function kiesbaar() {
   return new Set(net.knopen.flatMap((k, i) => (k.nr && d[i] <= max && d[i] >= min / 2 ? [i] : [])));
 }
 
-const KEUZE = 'schatpad-wandeling', PLEK = 'schatpad-plek'; // PLEK staat in sessionStorage: weg zodra je de app sluit
+const PLEK = 'schatpad-plek'; // PLEK staat in sessionStorage: weg zodra je de app sluit
 function tekenRoute(inBeeld) {
   if (onderweg) inBeeld = false; // de kaart volgt jou
   const w = beleef ? null : lijst[gekozen];
@@ -844,7 +849,7 @@ async function importeer(bestand) {
   noteer(`Import: ${staat.import}`);
   bewaar();
   const fout = laatsteFout;
-  toost(fout || terug || `Gelukt: ${staat.caches.length} plekken op de kaart.`, fout ? 12000 : 5000);
+  toost(fout || terug || `Gelukt: ${tel(staat.caches.length, 'plek', 'plekken') || 'geen plekken'} op de kaart.${staat.apart.length ? ` Je filter houdt er ${staat.apart.length} achter.` : ''}`, fout ? 12000 : 5000);
   terug = '';
 }
 
@@ -932,7 +937,7 @@ function meting({ coords: c, timestamp }) {
   if (laatste && c.accuracy > 2 * laatste.vaag && op - laatste.op < 30000) return;
   laatste = { punt: [c.longitude, c.latitude], vaag: c.accuracy, op };
   const p = [c.latitude, c.longitude];
-  ik = ik ? ik.setLatLng(p) : L.circleMarker(p, { pane: 'ik', radius: 8, weight: 3, color: '#fff', fillColor: '#1769d2', fillOpacity: 1, interactive: false }).addTo(kaart);
+  ik = ik ? ik.setLatLng(p) : L.circleMarker(p, { pane: 'ik', radius: 8, weight: 3, color: '#fff', fillColor: kleur('aanloop'), fillOpacity: 1, interactive: false }).addTo(kaart);
   wachtend.forEach((w) => w.klaar(laatste.punt));
   wachtend = [];
   if (onderweg) stapOnderweg();

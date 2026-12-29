@@ -3,29 +3,30 @@
 
 :root {
   color-scheme: light dark;
-  --papier: light-dark(#ffffff, #10211f);
-  --inkt: light-dark(#14312f, #eaf2ee);
-  --zacht: light-dark(#4c6663, #a9bfba);
-  --lijn: light-dark(#cbd8d4, #35504c);
-  --vlak: light-dark(#f4ead0, #2b3324);
-  --route: light-dark(#d8371c, #ff6a4a);
-  --op-route: light-dark(#ffffff, #1c0a05);
-  --cache: light-dark(#5a2a83, #d9b3ff);
-  --op-cache: light-dark(#ffffff, #24083c);
-  --uitzicht: light-dark(#0b5c8a, #8fd0f2);
-  --op-uitzicht: light-dark(#ffffff, #06222f);
-  --k-land: light-dark(#f7f3e6, #1a2826);
-  --k-bebouwd: light-dark(#e9e2d3, #263634);
-  --k-groen: light-dark(#dbe3b6, #2c4030);
-  --k-park: light-dark(#cfe0ab, #2f4a33);
-  --k-bos: light-dark(#a9c98b, #38593c);
-  --k-zand: light-dark(#f3dd9f, #57502f);
-  --k-water: light-dark(#a9d3dc, #0e3b47);
-  --k-pad: light-dark(#a58d62, #7f8468);
-  --k-straat: light-dark(#ffffff, #3c4f4c);
-  --k-weg: light-dark(#f2bd72, #7d6a45);
-  --k-tram: light-dark(#6d7f86, #8ca0a6);
-  --k-net: light-dark(#2d7a6e, #7fd0c0);
+  --papier: light-dark(#fbf7ee, #181b17);
+  --inkt: light-dark(#23322c, #f1ead9);
+  --zacht: light-dark(#56655c, #b7b4a2);
+  --lijn: light-dark(#d8ceb6, #414539);
+  --vlak: light-dark(#f0e5c9, #2c2c1f);
+  --route: light-dark(#b23f1c, #ff8559);
+  --op-route: light-dark(#ffffff, #2a0f05);
+  --cache: light-dark(#0d5c63, #6fd3c8);
+  --op-cache: light-dark(#ffffff, #04282a);
+  --uitzicht: light-dark(#7a5200, #f2c463);
+  --op-uitzicht: light-dark(#ffffff, #2b1c00);
+  --aanloop: light-dark(#2c62a8, #8fbcf5);
+  --k-land: light-dark(#f5f0e2, #1d211c);
+  --k-bebouwd: light-dark(#ebe4d3, #282c25);
+  --k-groen: light-dark(#e0e2c4, #263022);
+  --k-park: light-dark(#d5ddb4, #2a3826);
+  --k-bos: light-dark(#bccb9a, #324530);
+  --k-zand: light-dark(#eedcaa, #4a432b);
+  --k-water: light-dark(#b7d3d4, #17333a);
+  --k-pad: light-dark(#a8956f, #7c775f);
+  --k-straat: light-dark(#fffdf8, #3f443a);
+  --k-weg: light-dark(#e6c795, #6e5c3c);
+  --k-tram: light-dark(#8b8f88, #8a8e84);
+  --k-net: light-dark(#6f8a6e, #8fae8c);
 }
 :root[data-theme=light] { color-scheme: light; }
 :root[data-theme=dark] { color-scheme: dark; }
@@ -102,7 +103,7 @@ dialog.blad::backdrop { background: rgb(0 0 0 / .45); }
 .vensterkop button { flex: none; }
 #rapporttekst, #feedback { width: 100%; box-sizing: border-box; margin-top: 12px; padding: 10px; border: 1px solid var(--lijn); border-radius: 8px; background: transparent; color: inherit; font: 14px/1.45 ui-monospace, monospace; resize: vertical; }
 #cacheinhoud #feedback { font: inherit; margin: 6px 0 12px; }
-#hier[aria-pressed=true] { border-color: #1769d2; box-shadow: inset 0 0 0 1px #1769d2; }
+#hier[aria-pressed=true] { border-color: var(--aanloop); box-shadow: inset 0 0 0 1px var(--aanloop); }
 #rapport { margin: 8px 0 12px; }
 #cacheinhoud h3 { margin: 18px 0 4px; font-size: 17px; }
 .uitleg { white-space: pre-line; overflow-wrap: anywhere; margin: 6px 0; }
