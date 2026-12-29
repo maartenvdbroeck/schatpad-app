@@ -102,12 +102,15 @@ ol { list-style: none; margin: 0; padding: 0; }
 .vensterkop { position: sticky; top: 0; background: var(--papier); display: flex; justify-content: space-between; align-items: start; gap: 12px; padding: 14px 0 8px; }
 .vensterkop h2 { margin: 6px 0 0; overflow-wrap: anywhere; }
 .vensterkop button { flex: none; }
-#rapporttekst { width: 100%; box-sizing: border-box; margin-top: 12px; padding: 10px; border: 1px solid var(--lijn); border-radius: 8px; background: transparent; color: inherit; font: 14px/1.45 ui-monospace, monospace; resize: vertical; }
+#rapporttekst, #feedback { width: 100%; box-sizing: border-box; margin-top: 12px; padding: 10px; border: 1px solid var(--lijn); border-radius: 8px; background: transparent; color: inherit; font: 14px/1.45 ui-monospace, monospace; resize: vertical; }
+#cacheinhoud #feedback { font: inherit; margin: 6px 0 12px; }
+#hier[aria-pressed=true] { border-color: #1769d2; box-shadow: inset 0 0 0 1px #1769d2; }
 #rapport { margin: 8px 0 12px; }
 #cacheinhoud h3 { margin: 18px 0 4px; font-size: 17px; }
 .uitleg { white-space: pre-line; overflow-wrap: anywhere; margin: 6px 0; }
 .stappen { display: grid; gap: 12px; }
 a.knop { text-decoration: none; }
+a.knop.vol { background: var(--inkt); color: var(--papier); }
 .oplosvorm { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--lijn); gap: 8px; justify-items: start; }
 .oplosvorm label { font-weight: 700; }
 .oplosvorm p { margin: 0; }

@@ -159,3 +159,28 @@ test('zonder cachesoort telt een cache niet mee, met een duidelijke reden', () =
   const r = lees('<gpx><wpt lat="51.1" lon="2.6"><name>X</name><type>Geocache</type></wpt></gpx>');
   assert.deepEqual(r.weg, { 'zonder cachesoort in het bestand': 1 });
 });
+
+test('de weg vanaf je eigen plek volgt straten en eindigt bij de wandeling', () => {
+  const straten = S.maakStraten(JSON.parse(readFileSync(new URL('../data/straten.json', import.meta.url))));
+  const plekken = [[2.6445, 51.1116], [2.6382, 51.1019], [2.6905, 51.1352], [2.5925, 51.0983], [2.7512, 51.1311]];
+  for (const punt of plekken) {
+    const t = performance.now(), wegen = S.wegenVanaf(straten, net, punt), ms = performance.now() - t;
+    assert.ok(ms < 1500, `${ms} ms`);
+    net.knopen.forEach((k, i) => {
+      if (!k.buren.length) return;
+      const lijn = wegen.lijn(i), lang = lijn.slice(1).reduce((s, p, j) => s + S.afstand(lijn[j], p), 0), recht = S.afstand(punt, k.punt);
+      assert.deepEqual([lijn[0], lijn.at(-1)], [punt, k.punt]);
+      assert.ok(wegen.meter[i] >= recht - 5, `${i}: ${wegen.meter[i]} korter dan ${recht}`);
+      assert.ok(Math.abs(lang - wegen.meter[i]) < 30 + 0.05 * lang, `${i}: lijn ${lang}, geteld ${wegen.meter[i]}`);
+    });
+  }
+});
+
+test('een rondje begint bij de knoop die het dichtst bij je is', () => {
+  const w = { knopen: [0, 1, 2, 3, 0], trajecten: [0, 1, 2, 3] };
+  const r = S.metAanloop({ meter: [900, 500, 100, 700] }, w);
+  assert.deepEqual(r.knopen, [2, 3, 0, 1, 2]);
+  assert.deepEqual(r.trajecten, [2, 3, 0, 1]);
+  assert.equal(r.aanloop, 100);
+  assert.deepEqual(S.metAanloop({ meter: [900, 500, 100] }, { knopen: [0, 1, 2], trajecten: [0, 1] }).knopen, [0, 1, 2]);
+});

@@ -1,7 +1,10 @@
 // Debugrapport: een kort verslag dat je zelf deelt als er iets misgaat. Er wordt nooit iets vanzelf verstuurd.
 // Er komen geen locatie, bestandsnamen, cachenamen of coördinaten in.
 
-export const VERSIE = '2026-12-29.1'; // verhoog bij elke wijziging aan de app
+// Waar een melding terechtkomt; scripts/maak_openbaar.mjs zet hier de openbare repo.
+export const MELDING = { adres: 'https://github.com/maartenvdbroeck/schatpad-app/issues/new', openbaar: true };
+
+export const VERSIE = '2026-12-29.2'; // verhoog bij elke wijziging aan de app
 
 const OPSLAG = 'schatpad-verslag', MAX = 40;
 let sporen = [];
@@ -26,6 +29,17 @@ export function noteer(tekst) {
 
 addEventListener('error', (e) => noteer(`FOUT ${e.message} (${String(e.filename).split('/').pop().split('?')[0]}:${e.lineno})`));
 addEventListener('unhandledrejection', (e) => noteer(`FOUT ${e.reason?.message || e.reason} ${String(e.reason?.stack || '').split('\n').find((r) => /\.js/.test(r))?.trim() || ''}`));
+
+/** Link naar een ingevulde melding op GitHub. Te lang? Dan vallen eerst de oudste handelingen weg. */
+export function meldLink(feedback, verslag, max = 4500) {
+  const [kop, lijst = ''] = verslag.split('\nLaatste handelingen:\n');
+  let rijen = lijst.split('\n'), woorden = feedback.trim();
+  const titel = Array.from(woorden.split('\n')[0]).slice(0, 70).join('') || 'Debugrapport uit de app';
+  const maak = () => `${MELDING.adres}?title=${encodeURIComponent(titel)}&body=${encodeURIComponent(`${woorden || '(geen feedback ingevuld)'}\n\n\`\`\`\n${kop}\nLaatste handelingen:\n${rijen.join('\n')}\n\`\`\``)}`;
+  while (maak().length > max && rijen.length > 5) rijen = rijen.slice(1);
+  while (maak().length > max && woorden.length > 100) woorden = `${Array.from(woorden.replace(/ \(ingekort\)$/, '')).slice(0, -50).join('')} (ingekort)`;
+  return maak();
+}
 
 export async function maakRapport(regels) {
   const locatie = await navigator.permissions?.query({ name: 'geolocation' }).then((p) => p.state, () => null);

@@ -1,12 +1,14 @@
-"""Maakt data/netwerk.json en data/kaart.json voor de testregio.
+"""Maakt data/netwerk.json, data/kaart.json en data/straten.json voor de testregio.
 
 Wandelnetwerk: Toerisme Vlaanderen (WFS). Kaart: Overture Maps, grotendeels OpenStreetMap (ODbL).
 Gebruik: pip install -r scripts/requirements.txt && python scripts/haal_data.py
+Met het woord "straten" erachter vernieuw je alleen data/straten.json.
 """
 import datetime
 import json
 import math
 import os
+import sys
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 
@@ -16,7 +18,7 @@ import pyarrow.fs as fs
 import pyarrow.parquet as pq
 import shapely
 from shapely.geometry import LineString, box
-from shapely.ops import linemerge, transform, unary_union
+from shapely.ops import linemerge, substring, transform, unary_union
 from shapely.strtree import STRtree
 
 REGIO = (2.54, 51.06, 2.78, 51.17)  # west, zuid, oost, noord: De Panne tot Nieuwpoort
@@ -62,7 +64,7 @@ def lonlat(p):
     return (math.degrees(p[0] / AARDE), math.degrees(2 * math.atan(math.exp(p[1] / AARDE)) - math.pi / 2))
 
 
-def overture(thema, soort, kolommen):
+def overture(thema, soort, kolommen, knip=True):
     s3 = fs.S3FileSystem(anonymous=True, region="us-west-2", proxy_options=os.environ.get("HTTPS_PROXY"))
     basis = f"overturemaps-us-west-2/release/{OVERTURE}/theme={thema}/type={soort}/"
     w, z, o, n = REGIO
@@ -91,7 +93,8 @@ def overture(thema, soort, kolommen):
         rijen = [r for deel in ex.map(lees, paden) for r in deel]
     kader = box(*REGIO)
     for r in rijen:
-        r["g"] = meters(shapely.make_valid(shapely.from_wkb(r["geometry"])).intersection(kader))
+        g = shapely.from_wkb(r["geometry"])
+        r["g"] = meters(shapely.make_valid(g).intersection(kader) if knip else g)
     return [r for r in rijen if not r["g"].is_empty]
 
 
@@ -112,6 +115,83 @@ def lijnen(geoms, simp=1.5):
     los = [d for x in geoms for d in getattr(x, "geoms", [x]) if d.geom_type == "LineString"]
     m = linemerge(los)
     return [codeer(graden(l.simplify(simp)).coords) for l in getattr(m, "geoms", [m]) if l.length > 5]
+
+
+NIET_TE_VOET = ("motorway", "trunk")
+DRUK = ("primary", "secondary")
+
+
+def te_voet(r):
+    """Mag je hier wandelen? Volgens OpenStreetMap, voor zover het erin staat."""
+    if r["subtype"] != "road" or r["class"] in NIET_TE_VOET:
+        return False
+    mag = True
+    for a in r["access_restrictions"] or []:
+        wie = a["when"] or {}
+        if wie.get("heading") or wie.get("during") or wie.get("using") or wie.get("recognized") or wie.get("vehicle"):
+            continue
+        if not wie.get("mode") or "foot" in wie["mode"]:
+            mag = a["access_type"] != "denied"
+            if wie.get("mode"):
+                return mag  # een regel voor voetgangers gaat voor
+    return mag
+
+
+def straten():
+    """Netwerk van straten en paden, om op het toestel zelf de weg naar een knooppunt te berekenen."""
+    rijen = overture("transportation", "segment", ["geometry", "subtype", "class", "connectors", "access_restrictions"], knip=False)
+    buren, randen = {}, []
+    for r in filter(te_voet, rijen):
+        punten = sorted((c["at"], c["connector_id"]) for c in r["connectors"])
+        for (van, a), (tot, b) in zip(punten, punten[1:]):
+            g = substring(r["g"], van, tot, normalized=True)
+            if a != b and g.geom_type == "LineString":
+                for k in (a, b):
+                    buren.setdefault(k, []).append(len(randen))
+                randen.append([a, b, g, r["class"] in DRUK])
+
+    # Losse stukjes weg, en punten waar maar twee stukken samenkomen aaneenrijgen.
+    groep, los = {}, set(buren)
+    while los:
+        rij, deel = [los.pop()], []
+        while rij:
+            k = rij.pop()
+            deel.append(k)
+            for i in buren[k]:
+                for v in randen[i][:2]:
+                    if v in los:
+                        los.discard(v)
+                        rij.append(v)
+        if len(deel) > len(groep):
+            groep = set(deel)
+    for k in list(groep):
+        if len(buren[k]) != 2:
+            continue
+        i, j = buren[k]
+        (a, b, g, d), (e, f, h, q) = randen[i], randen[j]
+        x, y = (b if a == k else a), (f if e == k else e)
+        if i == j or x == y or d != q:
+            continue
+        g = g if b == k else g.reverse()
+        h = h if e == k else h.reverse()
+        randen[i] = [x, y, LineString(list(g.coords) + list(h.coords)[1:]), d]
+        randen[j] = None
+        buren[y][buren[y].index(j)] = i
+        groep.discard(k)
+
+    volg = {k: n for n, k in enumerate(sorted(groep))}
+    uit = [[volg[a], volg[b], round(g.length), int(druk), codeer(graden(g.simplify(3)).coords)]
+           for a, b, g, druk in filter(None, randen) if a in volg and b in volg]
+    schrijf("straten", {"aantal": len(volg), "straten": uit})
+    print(len(volg), "kruispunten,", len(uit), "straten")
+
+
+def schrijf(naam, d):
+    os.makedirs(UIT, exist_ok=True)
+    pad = os.path.join(UIT, naam + ".json")
+    with open(pad, "w", encoding="utf-8") as fh:
+        json.dump(d, fh, ensure_ascii=False, separators=(",", ":"))
+    print(naam, os.path.getsize(pad) // 1024, "kB")
 
 
 def main():
@@ -205,15 +285,12 @@ def main():
         if paar not in trajecten or rij[2] < trajecten[paar][2]:
             trajecten[paar] = rij
 
-    os.makedirs(UIT, exist_ok=True)
-    datum = datetime.date.today().isoformat()
-    for naam, d in (("kaart", kaart), ("netwerk", {"datum": datum, "knopen": knopen, "trajecten": list(trajecten.values())})):
-        pad = os.path.join(UIT, naam + ".json")
-        with open(pad, "w", encoding="utf-8") as fh:
-            json.dump(d, fh, ensure_ascii=False, separators=(",", ":"))
-        print(naam, os.path.getsize(pad) // 1024, "kB")
+    schrijf("kaart", kaart)
+    schrijf("netwerk", {"datum": datetime.date.today().isoformat(), "knopen": knopen, "trajecten": list(trajecten.values())})
     print(len(knopen), "knopen,", len(trajecten), "trajecten,", len(kaart["haltes"]), "tramhaltes")
 
 
 if __name__ == "__main__":
-    main()
+    if sys.argv[1:] != ["straten"]:
+        main()
+    straten()
